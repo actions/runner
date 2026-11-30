@@ -96,10 +96,11 @@ namespace GitHub.Runner.Listener
                 // For L0, we will skip execute update script.
                 if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("_GITHUB_ACTION_EXECUTE_UPDATE_SCRIPT")))
                 {
-                    string flagFile = "update.finished";
+                    string flagFile = Path.Combine(HostContext.GetDirectory(WellKnownDirectory.Root), "update.finished");
                     IOUtil.DeleteFile(flagFile);
                     // kick off update script
                     Process invokeScript = new();
+                    invokeScript.StartInfo.WorkingDirectory = HostContext.GetDirectory(WellKnownDirectory.Root);
 #if OS_WINDOWS
                     invokeScript.StartInfo.FileName = WhichUtil.Which("cmd.exe", trace: Trace);
                     invokeScript.StartInfo.Arguments = $"/c \"{updateScript}\"";
@@ -325,6 +326,12 @@ namespace GitHub.Runner.Listener
                         //open zip stream in async mode
                         using (HttpClient httpClient = new(HostContext.CreateHttpClientHandler()))
                         {
+                            httpClient.DefaultRequestHeaders.Remove(Services.Common.Internal.HttpHeaders.IsRetry);
+                            if (attempt > 1)
+                            {
+                                httpClient.DefaultRequestHeaders.Add(Services.Common.Internal.HttpHeaders.IsRetry, "1");
+                            }
+
                             if (!string.IsNullOrEmpty(_targetPackage.Token))
                             {
                                 Trace.Info($"Adding authorization token ({_targetPackage.Token.Length} chars)");
