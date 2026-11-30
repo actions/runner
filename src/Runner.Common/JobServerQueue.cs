@@ -545,54 +545,31 @@ namespace GitHub.Runner.Common
                     }
 
                     int errorCount = 0;
-                    foreach (var file in filesToUpload)
+                    foreach (var batch in BatchResultUploads(filesToUpload, maxConcurrentLogs: 4))
                     {
-                        try
+                        if (_enableTelemetry)
                         {
-                            if (_enableTelemetry)
-                            {
-                                _resultsUploadTimer.Start();
-                            }
-                            if (String.Equals(file.Type, ChecksAttachmentType.StepSummary, StringComparison.OrdinalIgnoreCase))
-                            {
-                                await UploadSummaryFile(file);
-                            }
-                            if (string.Equals(file.Type, CoreAttachmentType.ResultsDiagnosticLog, StringComparison.OrdinalIgnoreCase))
-                            {
-                                await UploadResultsDiagnosticLogsFile(file);
-                            }
-                            else if (String.Equals(file.Type, CoreAttachmentType.ResultsLog, StringComparison.OrdinalIgnoreCase))
-                            {
-                                if (file.RecordId != _jobTimelineRecordId)
-                                {
-                                    Trace.Info($"Got a step log file to send to results service.");
-                                    await UploadResultsStepLogFile(file);
-                                }
-                                else if (file.RecordId == _jobTimelineRecordId)
-                                {
-                                    Trace.Info($"Got a job log file to send to results service.");
-                                    await UploadResultsJobLogFile(file);
-                                }
-                            }
+                            _resultsUploadTimer.Start();
                         }
-                        catch (Exception ex)
+                        var failures = await Task.WhenAll(batch.Select(TryUploadResultAsync));
+                        if (_enableTelemetry)
                         {
+                            _resultsUploadTimer.Stop();
+                        }
+                        foreach (var failure in failures)
+                        {
+                            if (failure == null)
+                            {
+                                continue;
+                            }
                             Trace.Info("Catch exception during file upload to results, keep going since the process is best effort.");
-                            Trace.Error(ex);
+                            Trace.Error(failure);
                             errorCount++;
                             _resultsServiceExceptionsCount++;
-                            // If we hit any exceptions uploading to Results, let's skip any additional uploads to Results unless Results is serving logs
                             if (!_resultsServiceOnly && _resultsServiceExceptionsCount > 3)
                             {
                                 _resultsClientInitiated = false;
-                                SendResultsTelemetry(ex);
-                            }
-                        }
-                        finally
-                        {
-                            if (_enableTelemetry)
-                            {
-                                _resultsUploadTimer.Stop();
+                                SendResultsTelemetry(failure);
                             }
                         }
                     }
@@ -941,6 +918,68 @@ namespace GitHub.Runner.Common
             };
 
             await UploadResultsFile(file, summaryHandler);
+        }
+
+        internal static List<List<ResultsUploadFileInfo>> BatchResultUploads(
+            IReadOnlyList<ResultsUploadFileInfo> filesToUpload,
+            int maxConcurrentLogs)
+        {
+            var batches = new List<List<ResultsUploadFileInfo>>();
+            for (int index = 0; index < filesToUpload.Count;)
+            {
+                var batch = new List<ResultsUploadFileInfo> { filesToUpload[index++] };
+                if (IsResultsLog(batch[0]))
+                {
+                    // A record may have multiple blocks. Keep those in queue order.
+                    while (index < filesToUpload.Count && batch.Count < maxConcurrentLogs)
+                    {
+                        var next = filesToUpload[index];
+                        if (!IsResultsLog(next) || batch.Any(file =>
+                            file.RecordId == next.RecordId || file.Path == next.Path))
+                        {
+                            break;
+                        }
+                        batch.Add(next);
+                        index++;
+                    }
+                }
+                batches.Add(batch);
+            }
+            return batches;
+        }
+
+        private static bool IsResultsLog(ResultsUploadFileInfo file) =>
+            string.Equals(file.Type, CoreAttachmentType.ResultsLog, StringComparison.OrdinalIgnoreCase);
+
+        private async Task<Exception> TryUploadResultAsync(ResultsUploadFileInfo file)
+        {
+            try
+            {
+                if (string.Equals(file.Type, ChecksAttachmentType.StepSummary, StringComparison.OrdinalIgnoreCase))
+                {
+                    await UploadSummaryFile(file);
+                }
+                else if (string.Equals(file.Type, CoreAttachmentType.ResultsDiagnosticLog, StringComparison.OrdinalIgnoreCase))
+                {
+                    await UploadResultsDiagnosticLogsFile(file);
+                }
+                else if (IsResultsLog(file))
+                {
+                    if (file.RecordId == _jobTimelineRecordId)
+                    {
+                        await UploadResultsJobLogFile(file);
+                    }
+                    else
+                    {
+                        await UploadResultsStepLogFile(file);
+                    }
+                }
+                return null;
+            }
+            catch (Exception ex)
+            {
+                return ex;
+            }
         }
 
         private async Task UploadResultsDiagnosticLogsFile(ResultsUploadFileInfo file)
