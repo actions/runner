@@ -1,0 +1,11 @@
+--- a/src/dir.proj
++++ b/src/dir.proj
+@@ -2,7 +2,7 @@
+ <Project ToolsVersion="14.0" DefaultTargets="Build"
+     xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+     <Target Name="GenerateConstant">
+-        <Exec Command="git rev-parse HEAD" ConsoleToMSBuild="true">
++        <Exec Command="git rev-parse HEAD | tail -1" ConsoleToMSBuild="true">
+             <Output TaskParameter="ConsoleOutput" PropertyName="GitInfoCommitHash" />
+         </Exec>
+         <Message Text="Building $(Product): $(GitInfoCommitHash) --- $(PackageRuntime)" Importance="high"/>

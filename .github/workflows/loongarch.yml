@@ -1,0 +1,148 @@
+name: LoongArch release
+
+# Builds actions-runner for linux-loongarch64 (ABI1.0 / ABI2.0) from an upstream
+# tag plus the patch series in .github/loongarch, and optionally publishes a
+# GitHub release.
+#
+# Deliberately uses only `run:` steps (no JS actions such as checkout or
+# upload-artifact) so the workflow can also run on a LoongArch runner whose
+# node24 support is not fixed yet (bootstrap). Everything is done with git,
+# bash and curl.
+#
+# Requirements on the self-hosted runners: see .github/loongarch/README.md.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Upstream actions/runner version, e.g. 2.338.2'
+        required: true
+        type: string
+      abi:
+        description: 'Which ABI(s) to build'
+        required: true
+        type: choice
+        options: [both, abi1.0, abi2.0]
+        default: both
+      publish:
+        description: 'Create a GitHub release (requires abi=both)'
+        required: true
+        type: boolean
+        default: false
+      draft:
+        description: 'Create the release as a draft'
+        required: true
+        type: boolean
+        default: true
+
+  schedule:
+    # Weekly upstream check. Only opens an issue; never builds.
+    - cron: '0 3 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: loongarch-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  upstream-check:
+    if: github.event_name == 'schedule'
+    runs-on: [self-hosted, linux, loongarch64, abi2.0]
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Open an issue when upstream has an unreleased version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          latest=$(git ls-remote --tags --refs https://github.com/actions/runner.git 'v*' \
+            | awk '{print $2}' | sed 's#refs/tags/v##' \
+            | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+          echo "latest upstream version: $latest"
+          if git ls-remote --tags --refs \
+              "https://github.com/${GITHUB_REPOSITORY}.git" \
+              "refs/tags/v${latest}-loongarch64" | grep -q .; then
+            echo "v${latest}-loongarch64 already released"
+            exit 0
+          fi
+          title="LoongArch build for v${latest}"
+          if curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
+              "https://api.github.com/repos/${GITHUB_REPOSITORY}/issues?state=open&per_page=100" \
+              | grep -qF "\"title\": \"${title}\""; then
+            echo "issue already open"
+            exit 0
+          fi
+          curl -fsSL -X POST -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/issues" \
+            -d "{\"title\":\"${title}\",\"body\":\"Upstream released v${latest}.\\n\\nRun the **LoongArch release** workflow with version \`${latest}\`, abi \`both\`, publish off first; then publish once the smoke test passes.\"}" \
+            >/dev/null
+          echo "opened issue: $title"
+
+  build:
+    if: github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        abi: ${{ fromJSON(inputs.abi == 'both' && '["abi1.0","abi2.0"]' || format('["{0}"]', inputs.abi)) }}
+    runs-on: [self-hosted, linux, loongarch64, '${{ matrix.abi }}']
+    steps:
+      - name: Build ${{ matrix.abi }}
+        env:
+          VERSION: ${{ inputs.version }}
+          ABI: ${{ matrix.abi }}
+          CACHE: ${{ vars.LOONGARCH_CACHE_DIR || '/srv/loongarch-cache' }}
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/loongarch-src"
+          rm -rf "$work"
+          git clone -q --depth 1 --branch "$GITHUB_REF_NAME" \
+            "https://github.com/${GITHUB_REPOSITORY}.git" "$work"
+          git -C "$work" fetch -q --depth 1 https://github.com/actions/runner.git \
+            "refs/tags/v${VERSION}:refs/tags/v${VERSION}"
+          "$work/.github/loongarch/build.sh" \
+            --abi "$ABI" --version "$VERSION" \
+            --cache "$CACHE" --out "$CACHE/out"
+
+      - name: Report result
+        env:
+          VERSION: ${{ inputs.version }}
+          CACHE: ${{ vars.LOONGARCH_CACHE_DIR || '/srv/loongarch-cache' }}
+        run: |
+          set -euo pipefail
+          ls -lh "$CACHE/out" | sed -n '1,20p'
+          cat "$CACHE/out"/actions-runner-linux-loongarch64-"${VERSION}"*.sha256
+
+  release:
+    needs: build
+    if: inputs.publish
+    runs-on: [self-hosted, linux, loongarch64, abi2.0]
+    environment: loongarch-release
+    permissions:
+      contents: write
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+      CACHE_DIR: ${{ vars.LOONGARCH_CACHE_DIR || '/srv/loongarch-cache' }}
+    steps:
+      - name: Create release
+        run: |
+          set -euo pipefail
+          if [ '${{ inputs.abi }}' != 'both' ]; then
+            echo "publish requires abi=both (one tag carries both assets)"
+            exit 1
+          fi
+          command -v jq >/dev/null || dnf install -y -q jq
+          work="$RUNNER_TEMP/loongarch-src"
+          rm -rf "$work"
+          git clone -q --depth 1 --branch "$GITHUB_REF_NAME" \
+            "https://github.com/${GITHUB_REPOSITORY}.git" "$work"
+          git -C "$work" fetch -q --depth 1 https://github.com/actions/runner.git \
+            "refs/tags/v${{ inputs.version }}:refs/tags/v${{ inputs.version }}"
+          SRC_REPO="$work" \
+            "$work/.github/loongarch/release.sh" \
+              --version "${{ inputs.version }}" \
+              --draft "${{ inputs.draft }}"

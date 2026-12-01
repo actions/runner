@@ -1,0 +1,29 @@
+--- a/src/Misc/externals.sh
++++ b/src/Misc/externals.sh
+@@ -6,8 +6,8 @@
+ NODE_ALPINE_URL=https://github.com/actions/alpine_nodejs/releases/download
+ # When you update Node versions you must also create a new release of alpine_nodejs at that updated version.
+ # Follow the instructions here: https://github.com/actions/alpine_nodejs?tab=readme-ov-file#getting-started
+-NODE20_VERSION="20.20.2"
+-NODE24_VERSION="24.22.1"
++NODE20_VERSION="${NODE20_VERSION:-20.20.2}"
++NODE24_VERSION="${NODE24_VERSION-24.22.1}"
+ 
+ get_abs_path() {
+   # exploits the fact that pwd will print abs path when no args
+@@ -187,3 +187,15 @@
+ if [[ "$PACKAGERUNTIME" == "linux-arm" ]]; then
+     acquireExternalTool "$NODE_URL/v${NODE20_VERSION}/node-v${NODE20_VERSION}-linux-armv7l.tar.gz" node20 fix_nested_dir
+ fi
++
++# LoongArch64: Node.js builds come from LoongArch-specific mirrors, and the node
++# major version supported by that ABI may differ from upstream's (node20/node24).
++# LOONGARCH_NODE_URL and the NODE20/NODE24 versions can be overridden from the
++# environment (an empty NODE24_VERSION means "ship node20 only").
++if [[ "$PACKAGERUNTIME" == "linux-loongarch64" ]]; then
++    LOONGARCH_NODE_URL="${LOONGARCH_NODE_URL:-$NODE_URL}"
++    acquireExternalTool "$LOONGARCH_NODE_URL/v${NODE20_VERSION}/node-v${NODE20_VERSION}-linux-loong64.tar.gz" node20 fix_nested_dir
++    if [[ -n "$NODE24_VERSION" ]]; then
++        acquireExternalTool "$LOONGARCH_NODE_URL/v${NODE24_VERSION}/node-v${NODE24_VERSION}-linux-loong64.tar.gz" node24 fix_nested_dir
++    fi
++fi
