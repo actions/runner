@@ -1143,11 +1143,6 @@ namespace GitHub.Runner.Common.Tests.Worker
                 case "workflowEnv":
                     _jobEc.Global.EnvironmentVariables[Constants.Variables.Actions.MachineStats] = value;
                     break;
-                case "repoVar":
-                    var vars = new Pipelines.ContextData.DictionaryContextData();
-                    vars[Constants.Variables.Actions.MachineStats] = new Pipelines.ContextData.StringContextData(value);
-                    _message.ContextData["vars"] = vars;
-                    break;
                 default:
                     throw new ArgumentException(source);
             }
@@ -1184,18 +1179,16 @@ namespace GitHub.Runner.Common.Tests.Worker
             }
         }
 
-        [Theory]
+        [Fact]
         [Trait("Level", "L0")]
         [Trait("Category", "Worker")]
-        [InlineData("workflowEnv")]
-        [InlineData("repoVar")]
-        public async Task MachineStats_KillSwitchBeatsOptIn(string source)
+        public async Task MachineStats_KillSwitchBeatsOptIn()
         {
             using (TestHostContext hc = CreateTestContext())
             {
                 var sampler = SetupMachineStatsSampler(hc, OneSample());
                 OptInVia("server", "false");
-                OptInVia(source, "true");
+                OptInVia("workflowEnv", "true");
                 var jobExtension = new JobExtension();
                 jobExtension.Initialize(hc);
 
@@ -1207,18 +1200,16 @@ namespace GitHub.Runner.Common.Tests.Worker
             }
         }
 
-        [Theory]
+        [Fact]
         [Trait("Level", "L0")]
         [Trait("Category", "Worker")]
-        [InlineData("workflowEnv")]
-        [InlineData("repoVar")]
-        public async Task MachineStats_OptOutBeatsServerDefault(string source)
+        public async Task MachineStats_OptOutBeatsServerDefault()
         {
             using (TestHostContext hc = CreateTestContext())
             {
                 var sampler = SetupMachineStatsSampler(hc, OneSample());
                 OptInVia("server", "true");
-                OptInVia(source, "false");
+                OptInVia("workflowEnv", "false");
                 var jobExtension = new JobExtension();
                 jobExtension.Initialize(hc);
 
@@ -1235,7 +1226,6 @@ namespace GitHub.Runner.Common.Tests.Worker
         [Trait("Category", "Worker")]
         [InlineData("server")]
         [InlineData("workflowEnv")]
-        [InlineData("repoVar")]
         public async Task MachineStats_ReportsInOneStepBeforeCompleteJob(string source)
         {
             using (TestHostContext hc = CreateTestContext())

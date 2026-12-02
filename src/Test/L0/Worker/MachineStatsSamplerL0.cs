@@ -90,21 +90,21 @@ namespace GitHub.Runner.Common.Tests.Worker
         [Theory]
         [Trait("Level", "L0")]
         [Trait("Category", "Worker")]
-        [InlineData(false, "true", "true", "true", false)]
-        [InlineData(true, null, null, null, true)]
-        [InlineData(true, "false", null, null, false)]
-        [InlineData(true, null, "false", "true", false)]
-        [InlineData(null, "true", null, null, true)]
-        [InlineData(null, null, "true", null, true)]
-        [InlineData(null, null, null, "1", true)]
-        [InlineData(null, "false", "true", "true", false)]
-        [InlineData(null, null, "false", "true", false)]
-        [InlineData(null, "not-a-bool", "true", null, true)]
-        [InlineData(null, "", "", "", false)]
-        [InlineData(null, null, null, null, false)]
-        public void IsEnabled_ServerKillSwitchThenMostSpecificSettingWins(bool? serverFlag, string workflowEnv, string vars, string runnerEnv, bool expected)
+        [InlineData(false, "true", "true", false)]
+        [InlineData(true, null, null, true)]
+        [InlineData(true, "false", null, false)]
+        [InlineData(true, null, "false", false)]
+        [InlineData(true, "", "false", false)]
+        [InlineData(null, "true", null, true)]
+        [InlineData(null, null, "1", true)]
+        [InlineData(null, "false", "true", false)]
+        [InlineData(null, "true", "false", true)]
+        [InlineData(null, "not-a-bool", "true", true)]
+        [InlineData(null, "", "", false)]
+        [InlineData(null, null, null, false)]
+        public void IsEnabled_ServerKillSwitchThenMostSpecificSettingWins(bool? serverFlag, string workflowEnv, string runnerEnv, bool expected)
         {
-            Assert.Equal(expected, MachineStatsSampler.IsEnabled(serverFlag, workflowEnv, vars, runnerEnv));
+            Assert.Equal(expected, MachineStatsSampler.IsEnabled(serverFlag, workflowEnv, runnerEnv));
         }
 
         [Fact]

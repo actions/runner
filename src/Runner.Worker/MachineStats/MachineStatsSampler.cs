@@ -44,15 +44,15 @@ namespace GitHub.Runner.Worker.MachineStats
         }
 
         // A server "false" is a kill switch. Otherwise the most specific setting wins: the workflow env,
-        // then the repository or organization variable, then the runner env. A server "true" is only the default.
-        public static bool IsEnabled(bool? serverFlag, string workflowEnvValue, string varsValue, string runnerEnvValue)
+        // then the runner env. A server "true" is only the default.
+        public static bool IsEnabled(bool? serverFlag, string workflowEnvValue, string runnerEnvValue)
         {
             if (serverFlag == false)
             {
                 return false;
             }
 
-            return ParseBoolean(workflowEnvValue) ?? ParseBoolean(varsValue) ?? ParseBoolean(runnerEnvValue) ?? serverFlag ?? false;
+            return ParseBoolean(workflowEnvValue) ?? ParseBoolean(runnerEnvValue) ?? serverFlag ?? false;
         }
 
         public static bool IsInContainer()

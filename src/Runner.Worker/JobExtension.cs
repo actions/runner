@@ -614,7 +614,6 @@ namespace GitHub.Runner.Worker
                     if (MachineStatsSampler.IsEnabled(
                         jobContext.Global.Variables.GetBoolean(Constants.Runner.Features.MachineStats),
                         machineStatsWorkflowEnv,
-                        GetVar(message, Constants.Variables.Actions.MachineStats),
                         Environment.GetEnvironmentVariable(Constants.Variables.Actions.MachineStats)))
                     {
                         StartMachineStats();
@@ -1179,20 +1178,6 @@ namespace GitHub.Runner.Worker
                 Trace.Info("Failed to start machine stats sampling.");
                 Trace.Error(ex);
             }
-        }
-
-        private static string GetVar(Pipelines.AgentJobRequestMessage message, string name)
-        {
-            if (message?.ContextData != null &&
-                message.ContextData.TryGetValue(PipelineTemplateConstants.Vars, out var vars) &&
-                vars is DictionaryContextData varsData &&
-                varsData.TryGetValue(name, out var value) &&
-                value is StringContextData)
-            {
-                return value.ToString();
-            }
-
-            return null;
         }
 
         private async Task ReportMachineStatsAsync(IExecutionContext jobContext)
