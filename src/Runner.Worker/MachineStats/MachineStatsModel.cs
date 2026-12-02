@@ -25,9 +25,13 @@ namespace GitHub.Runner.Worker.MachineStats
         public DateTime StartUtc { get; init; }
         public DateTime EndUtc { get; init; }
         public double Seconds { get; init; }
-        public double CpuBusyPct { get; init; }
-        public double CpuIoWaitPct { get; init; }
-        public double CpuStealPct { get; init; }
+        public double CpuTotalTicks { get; init; }
+        public double CpuBusyTicks { get; init; }
+        public double CpuIoWaitTicks { get; init; }
+        public double CpuStealTicks { get; init; }
+        public double CpuBusyPct => CpuTotalTicks > 0 ? 100.0 * CpuBusyTicks / CpuTotalTicks : 0;
+        public double CpuIoWaitPct => CpuTotalTicks > 0 ? 100.0 * CpuIoWaitTicks / CpuTotalTicks : 0;
+        public double CpuStealPct => CpuTotalTicks > 0 ? 100.0 * CpuStealTicks / CpuTotalTicks : 0;
         public ulong MemTotalBytes { get; init; }
         public ulong MemUsedBytes { get; init; }
         public ulong? SwapUsedBytes { get; init; }
@@ -64,9 +68,10 @@ namespace GitHub.Runner.Worker.MachineStats
                 StartUtc = prev.UtcTime,
                 EndUtc = cur.UtcTime,
                 Seconds = seconds,
-                CpuBusyPct = 100.0 * busy / total,
-                CpuIoWaitPct = 100.0 * ioWait / total,
-                CpuStealPct = 100.0 * steal / total,
+                CpuTotalTicks = total,
+                CpuBusyTicks = busy,
+                CpuIoWaitTicks = ioWait,
+                CpuStealTicks = steal,
                 MemTotalBytes = cur.MemTotalBytes,
                 MemUsedBytes = cur.MemUsedBytes,
                 SwapUsedBytes = cur.SwapUsedBytes,
@@ -94,11 +99,12 @@ namespace GitHub.Runner.Worker.MachineStats
         public double Seconds;
         public DateTime FirstUtc;
         public DateTime LastUtc;
-        public double CpuBusyPctSeconds;
+        public double CpuTotalTicks;
+        public double CpuBusyTicks;
         public double CpuBusyMax;
-        public double CpuIoWaitPctSeconds;
+        public double CpuIoWaitTicks;
         public double CpuIoWaitMax;
-        public double CpuStealPctSeconds;
+        public double CpuStealTicks;
         public ulong MemTotalBytes;
         public ulong MemUsedMax;
         public bool HasSwap;
@@ -111,9 +117,9 @@ namespace GitHub.Runner.Worker.MachineStats
         public double PsiIoPctSeconds;
         public double PsiIoMax;
 
-        public readonly double CpuBusyAvg => Average(CpuBusyPctSeconds, Seconds);
-        public readonly double CpuIoWaitAvg => Average(CpuIoWaitPctSeconds, Seconds);
-        public readonly double CpuStealAvg => Average(CpuStealPctSeconds, Seconds);
+        public readonly double CpuBusyAvg => 100.0 * Average(CpuBusyTicks, CpuTotalTicks);
+        public readonly double CpuIoWaitAvg => 100.0 * Average(CpuIoWaitTicks, CpuTotalTicks);
+        public readonly double CpuStealAvg => 100.0 * Average(CpuStealTicks, CpuTotalTicks);
         public readonly bool HasPsi => PsiSeconds > 0;
         public readonly double PsiCpuAvg => Average(PsiCpuPctSeconds, PsiSeconds);
         public readonly double PsiMemAvg => Average(PsiMemPctSeconds, PsiSeconds);
@@ -132,11 +138,12 @@ namespace GitHub.Runner.Worker.MachineStats
 
             Count++;
             Seconds += s.Seconds;
-            CpuBusyPctSeconds += s.CpuBusyPct * s.Seconds;
+            CpuTotalTicks += s.CpuTotalTicks;
+            CpuBusyTicks += s.CpuBusyTicks;
             CpuBusyMax = Math.Max(CpuBusyMax, s.CpuBusyPct);
-            CpuIoWaitPctSeconds += s.CpuIoWaitPct * s.Seconds;
+            CpuIoWaitTicks += s.CpuIoWaitTicks;
             CpuIoWaitMax = Math.Max(CpuIoWaitMax, s.CpuIoWaitPct);
-            CpuStealPctSeconds += s.CpuStealPct * s.Seconds;
+            CpuStealTicks += s.CpuStealTicks;
             MemTotalBytes = Math.Max(MemTotalBytes, s.MemTotalBytes);
             MemUsedMax = Math.Max(MemUsedMax, s.MemUsedBytes);
             if (s.SwapUsedBytes is ulong swap)
@@ -173,11 +180,12 @@ namespace GitHub.Runner.Worker.MachineStats
 
             Count += o.Count;
             Seconds += o.Seconds;
-            CpuBusyPctSeconds += o.CpuBusyPctSeconds;
+            CpuTotalTicks += o.CpuTotalTicks;
+            CpuBusyTicks += o.CpuBusyTicks;
             CpuBusyMax = Math.Max(CpuBusyMax, o.CpuBusyMax);
-            CpuIoWaitPctSeconds += o.CpuIoWaitPctSeconds;
+            CpuIoWaitTicks += o.CpuIoWaitTicks;
             CpuIoWaitMax = Math.Max(CpuIoWaitMax, o.CpuIoWaitMax);
-            CpuStealPctSeconds += o.CpuStealPctSeconds;
+            CpuStealTicks += o.CpuStealTicks;
             MemTotalBytes = Math.Max(MemTotalBytes, o.MemTotalBytes);
             MemUsedMax = Math.Max(MemUsedMax, o.MemUsedMax);
             HasSwap |= o.HasSwap;
@@ -191,7 +199,7 @@ namespace GitHub.Runner.Worker.MachineStats
             PsiIoMax = Math.Max(PsiIoMax, o.PsiIoMax);
         }
 
-        private static double Average(double pctSeconds, double seconds) => seconds > 0 ? pctSeconds / seconds : 0;
+        private static double Average(double numerator, double denominator) => denominator > 0 ? numerator / denominator : 0;
     }
 
     public sealed class MachineStatsBuckets
@@ -212,6 +220,8 @@ namespace GitHub.Runner.Worker.MachineStats
         }
 
         public int CpuCount { get; init; }
+
+        public bool CpuIsProcessorGroup { get; init; }
 
         public int BucketCount => _used;
 
@@ -256,11 +266,33 @@ namespace GitHub.Runner.Worker.MachineStats
 
         public MachineStatsAggregate[] Columns(int maxColumns)
         {
-            int columns = Math.Min(maxColumns, _used);
-            var result = new MachineStatsAggregate[columns];
+            if (maxColumns <= 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(maxColumns));
+            }
+            if (_used == 0)
+            {
+                return Array.Empty<MachineStatsAggregate>();
+            }
+
+            var total = Total();
+            var result = new MachineStatsAggregate[maxColumns];
+            long spanTicks = (total.LastUtc - total.FirstUtc).Ticks;
+            if (spanTicks <= 0)
+            {
+                Array.Fill(result, total);
+                return result;
+            }
+
             for (int i = 0; i < _used; i++)
             {
-                result[(int)((long)i * columns / _used)].Merge(in _buckets[i]);
+                ref readonly var bucket = ref _buckets[i];
+                int first = (int)Math.Clamp(Math.Floor((double)(bucket.FirstUtc - total.FirstUtc).Ticks * maxColumns / spanTicks), 0, maxColumns - 1);
+                int end = (int)Math.Clamp(Math.Ceiling((double)(bucket.LastUtc - total.FirstUtc).Ticks * maxColumns / spanTicks), first + 1, maxColumns);
+                for (int column = first; column < end; column++)
+                {
+                    result[column].Merge(in bucket);
+                }
             }
             return result;
         }

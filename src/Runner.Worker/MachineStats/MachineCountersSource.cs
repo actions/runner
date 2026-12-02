@@ -10,6 +10,8 @@ namespace GitHub.Runner.Worker.MachineStats
     {
         public abstract int CpuCount { get; }
 
+        public virtual bool CpuIsProcessorGroup => false;
+
         public abstract bool TryRead(out MachineCounters counters);
 
         public static MachineCountersSource ForCurrentOS()
@@ -355,6 +357,8 @@ namespace GitHub.Runner.Worker.MachineStats
 
     internal sealed class WindowsMachineCountersSource : MachineCountersSource
     {
+        public override bool CpuIsProcessorGroup => true;
+
         public WindowsMachineCountersSource()
         {
             CpuCount = GetThreadGroupAffinity(GetCurrentThread(), out var affinity)

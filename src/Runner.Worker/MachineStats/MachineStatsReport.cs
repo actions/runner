@@ -48,9 +48,11 @@ namespace GitHub.Runner.Worker.MachineStats
             }
             headline.Append(Invariant($", {total.Count} samples"));
             lines.Add(headline.ToString());
-            lines.Add(inContainer
-                ? "Scope: the runner is in a container; numbers are host-wide and may include other workloads"
-                : "Scope: host-wide (all processes on this machine)");
+            lines.Add(buckets.CpuIsProcessorGroup
+                ? "Scope: CPU covers the sampler thread's processor group; memory is host-wide; numbers may include other workloads"
+                : inContainer
+                    ? "Scope: the runner is in a container; numbers are host-wide and may include other workloads"
+                    : "Scope: host-wide (all processes on this machine)");
 
             var timedSteps = (steps ?? Enumerable.Empty<StepResult>())
                 .Where(s => s?.StartedAt != null && s.CompletedAt != null)
@@ -124,7 +126,7 @@ namespace GitHub.Runner.Worker.MachineStats
             var eighths = new int[ChartColumns];
             for (int x = 0; x < ChartColumns; x++)
             {
-                var column = columns[(int)((long)x * columns.Length / ChartColumns)];
+                var column = columns[x];
                 eighths[x] = (int)Math.Round(Math.Clamp(pct(column), 0, 100) / 100 * ChartRows * 8);
             }
 

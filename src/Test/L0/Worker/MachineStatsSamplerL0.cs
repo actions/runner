@@ -24,12 +24,15 @@ namespace GitHub.Runner.Common.Tests.Worker
             public bool Throw { get; init; }
             public bool Fail { get; init; }
             public bool ThrowOnCpuCount { get; init; }
+            public bool ProcessorGroup { get; init; }
             public int HoldRead { get; init; }
             public ManualResetEventSlim Hold { get; init; }
             public (int Id, string Name, bool IsBackground, bool IsThreadPoolThread)? ReadThread { get; private set; }
             public int Reads => Volatile.Read(ref _reads);
 
             public override int CpuCount => ThrowOnCpuCount ? throw new InvalidOperationException("no cpus") : 4;
+
+            public override bool CpuIsProcessorGroup => ProcessorGroup;
 
             public override bool TryRead(out MachineCounters counters)
             {
@@ -79,6 +82,8 @@ namespace GitHub.Runner.Common.Tests.Worker
             public Task<TimeSpan> Cpu => _cpu.Task;
 
             public override int CpuCount => _inner.CpuCount;
+
+            public override bool CpuIsProcessorGroup => _inner.CpuIsProcessorGroup;
 
             public override bool TryRead(out MachineCounters counters)
             {
@@ -159,13 +164,15 @@ namespace GitHub.Runner.Common.Tests.Worker
             Assert.Equal(expected, MachineStatsSampler.IsEnabled(serverFlag, workflowEnv, runnerEnv));
         }
 
-        [Fact]
+        [Theory]
         [Trait("Level", "L0")]
         [Trait("Category", "Worker")]
-        public async Task StopAsync_MidIntervalReturnsFastWithASample()
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task StopAsync_MidIntervalReturnsFastWithASample(bool processorGroup)
         {
             using var hc = new TestHostContext(this);
-            var source = new FakeSource();
+            var source = new FakeSource { ProcessorGroup = processorGroup };
             var sampler = CreateSampler(hc, source, TimeSpan.FromHours(1));
 
             sampler.Start();
@@ -177,6 +184,7 @@ namespace GitHub.Runner.Common.Tests.Worker
             Assert.True(stopwatch.ElapsedMilliseconds < 2000, $"StopAsync took {stopwatch.ElapsedMilliseconds} ms");
             Assert.Equal(2, source.Reads);
             Assert.Equal(4, buckets.CpuCount);
+            Assert.Equal(processorGroup, buckets.CpuIsProcessorGroup);
             Assert.Equal(1, buckets.Total().Count);
             Assert.Equal(30, buckets.Total().CpuBusyAvg, 3);
         }

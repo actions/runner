@@ -14,15 +14,16 @@ namespace GitHub.Runner.Common.Tests.Worker
         private static readonly DateTime T0 = new(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc);
         private static readonly ISecretMasker NoSecrets = new SecretMasker();
 
-        private static MachineSample Sample(int second, double cpu, ulong memUsed, double ioWait = 0, double? psiCpu = null, ulong? swap = 0)
+        private static MachineSample Sample(int second, double cpu, ulong memUsed, double ioWait = 0, double? psiCpu = null, ulong? swap = 0, double seconds = 1)
         {
             return new MachineSample
             {
                 StartUtc = T0.AddSeconds(second),
-                EndUtc = T0.AddSeconds(second + 1),
-                Seconds = 1,
-                CpuBusyPct = cpu,
-                CpuIoWaitPct = ioWait,
+                EndUtc = T0.AddSeconds(second + seconds),
+                Seconds = seconds,
+                CpuTotalTicks = 100 * seconds,
+                CpuBusyTicks = cpu * seconds,
+                CpuIoWaitTicks = ioWait * seconds,
                 MemTotalBytes = 16 * GB,
                 MemUsedBytes = memUsed,
                 SwapUsedBytes = swap,
@@ -32,9 +33,9 @@ namespace GitHub.Runner.Common.Tests.Worker
             };
         }
 
-        private static MachineStatsBuckets TwoPhaseJob(double? psiCpu = null, int cpuCount = 4)
+        private static MachineStatsBuckets TwoPhaseJob(double? psiCpu = null, int cpuCount = 4, bool cpuIsProcessorGroup = false)
         {
-            var buckets = new MachineStatsBuckets { CpuCount = cpuCount };
+            var buckets = new MachineStatsBuckets { CpuCount = cpuCount, CpuIsProcessorGroup = cpuIsProcessorGroup };
             for (int i = 0; i < 10; i++)
             {
                 buckets.Add(Sample(i, 10, 2 * GB, ioWait: 4, psiCpu: psiCpu));
@@ -129,6 +130,25 @@ namespace GitHub.Runner.Common.Tests.Worker
         [Fact]
         [Trait("Level", "L0")]
         [Trait("Category", "Worker")]
+        public void Charts_UnevenIntervalsKeepPeaksBesideTheCorrectStep()
+        {
+            var buckets = new MachineStatsBuckets { CpuCount = 4 };
+            buckets.Add(Sample(0, 100, 16 * GB));
+            buckets.Add(Sample(1, 0, 0, seconds: 10));
+            var steps = new[] { Step(1, "Short busy step", 0, 1), Step(2, "Long idle step", 1, 11) };
+
+            var lines = MachineStatsReport.Format(buckets, steps, NoSecrets, false, false).ToList();
+
+            int cpu = lines.IndexOf("CPU busy, % of 4 CPUs (peak per column)");
+            int memory = lines.IndexOf("Memory used, % of 16.0 GB (peak per column)");
+            Assert.Equal("100% ┤" + new string('█', 6), lines[cpu + 1]);
+            Assert.Equal("100% ┤" + new string('█', 6), lines[memory + 1]);
+            Assert.Equal(2, lines.Count(l => l == "Steps 1    2"));
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Worker")]
         public void Charts_StepsThatStartTogetherKeepTheirOrderAndLongJobsStayInWidth()
         {
             var buckets = new MachineStatsBuckets { CpuCount = 2 };
@@ -192,6 +212,28 @@ namespace GitHub.Runner.Common.Tests.Worker
             Assert.Contains("CPU busy, % (peak per column)", lines);
             Assert.Contains(lines, l => l.StartsWith("  2  Build") && l.Contains("90%"));
             Assert.DoesNotContain(lines, l => l.Contains("CPUs"));
+        }
+
+        [Theory]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Worker")]
+        [InlineData(false, 8)]
+        [InlineData(true, 8)]
+        [InlineData(false, 0)]
+        public void ProcessorGroup_DoesNotClaimHostWideCpu(bool inContainer, int cpuCount)
+        {
+            var lines = MachineStatsReport.Format(TwoPhaseJob(cpuCount: cpuCount, cpuIsProcessorGroup: true), TwoSteps, NoSecrets, inContainer, false);
+
+            Assert.Equal("Scope: CPU covers the sampler thread's processor group; memory is host-wide; numbers may include other workloads", lines[1]);
+            if (cpuCount > 0)
+            {
+                Assert.StartsWith("CPU avg 50% peak 90% of 8 CPUs", lines[0]);
+                Assert.Contains(lines, l => l.StartsWith("  2  Build") && l.Contains("90% (7.2 CPUs)"));
+            }
+            else
+            {
+                Assert.DoesNotContain(lines, l => l.Contains("CPUs"));
+            }
         }
 
         [Fact]

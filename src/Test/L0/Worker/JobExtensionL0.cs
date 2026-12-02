@@ -1127,7 +1127,8 @@ namespace GitHub.Runner.Common.Tests.Worker
                 StartUtc = DateTime.UtcNow.AddSeconds(-1),
                 EndUtc = DateTime.UtcNow,
                 Seconds = 1,
-                CpuBusyPct = 42,
+                CpuTotalTicks = 100,
+                CpuBusyTicks = 42,
                 MemTotalBytes = 1024UL * 1024 * 1024,
                 MemUsedBytes = 512UL * 1024 * 1024,
             });

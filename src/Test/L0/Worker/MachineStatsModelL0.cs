@@ -36,7 +36,8 @@ namespace GitHub.Runner.Common.Tests.Worker
                 StartUtc = T0.AddSeconds(second),
                 EndUtc = T0.AddSeconds(second + seconds),
                 Seconds = seconds,
-                CpuBusyPct = cpu,
+                CpuTotalTicks = 100 * seconds,
+                CpuBusyTicks = cpu * seconds,
                 PsiCpuPct = psiCpu,
                 PsiMemPct = psiCpu,
                 PsiIoPct = psiCpu,
@@ -183,6 +184,55 @@ namespace GitHub.Runner.Common.Tests.Worker
             Assert.Equal(0, new MachineStatsBuckets().Total().CpuBusyAvg);
         }
 
+        [Theory]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Worker")]
+        [InlineData(0.1)]
+        [InlineData(1.0)]
+        public void Buckets_CpuUsesCounterDeltasAndPressureUsesElapsedTime(double lastSeconds)
+        {
+            var baseline = Counters(0, 0, 0, psiCpu: 0, psiMem: 0, psiIo: 0);
+            var busy = Counters(1, 100, 0, psiCpu: 500_000, psiMem: 0, psiIo: 0);
+            var idle = Counters(1.5, 100, 50);
+            var final = Counters(1.5 + lastSeconds, 100, 55, ioWait: 3, steal: 2);
+            Assert.True(MachineSample.TryDerive(baseline, busy, out var first));
+            Assert.True(MachineSample.TryDerive(busy, idle, out var second));
+            Assert.True(MachineSample.TryDerive(idle, final, out var last));
+            var buckets = new MachineStatsBuckets(capacity: 2);
+            buckets.Add(first);
+            buckets.Add(second);
+            buckets.Add(last);
+
+            var total = buckets.Total();
+            var window = buckets.Window(T0, final.UtcTime);
+
+            Assert.Equal(2, buckets.SamplesPerBucket);
+            Assert.Equal(3, total.Count);
+            Assert.Equal(1.5 + lastSeconds, total.Seconds, 6);
+            Assert.Equal(100.0 * 100 / 160, total.CpuBusyAvg, 6);
+            Assert.Equal(100.0 * 3 / 160, total.CpuIoWaitAvg, 6);
+            Assert.Equal(100.0 * 2 / 160, total.CpuStealAvg, 6);
+            Assert.Equal(total.CpuBusyAvg, window.CpuBusyAvg);
+            Assert.Equal(50, total.PsiCpuAvg);
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Worker")]
+        public void Buckets_ShortFinalIntervalDoesNotHalveTheCpuAverage()
+        {
+            var baseline = Counters(0, 0, 0);
+            var busy = Counters(1, 100, 0);
+            var idle = Counters(1.1, 100, 10);
+            Assert.True(MachineSample.TryDerive(baseline, busy, out var first));
+            Assert.True(MachineSample.TryDerive(busy, idle, out var last));
+            var buckets = new MachineStatsBuckets();
+            buckets.Add(first);
+            buckets.Add(last);
+
+            Assert.Equal(100.0 * 100 / 110, buckets.Total().CpuBusyAvg, 6);
+        }
+
         [Fact]
         [Trait("Level", "L0")]
         [Trait("Category", "Worker")]
@@ -268,6 +318,45 @@ namespace GitHub.Runner.Common.Tests.Worker
             Assert.All(columns[30..], c => Assert.Equal(100.0, c.CpuBusyMax));
             Assert.Equal(10, buckets.Columns(10).Length);
             Assert.Empty(new MachineStatsBuckets().Columns(60));
+        }
+
+        [Theory]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Worker")]
+        [InlineData(2)]
+        [InlineData(1024)]
+        public void Buckets_ColumnsUseTimeThroughUnevenIntervalsAndCompaction(int capacity)
+        {
+            var buckets = new MachineStatsBuckets(capacity);
+            buckets.Add(Sample(0, 100));
+            buckets.Add(Sample(1, 0, seconds: 10));
+            buckets.Add(Sample(11, 50));
+
+            var columns = buckets.Columns(12);
+
+            Assert.Equal(12, columns.Length);
+            Assert.Equal(100, columns[0].CpuBusyMax);
+            Assert.All(columns[1..11], c => Assert.Equal(capacity == 2 ? 100 : 0, c.CpuBusyMax));
+            Assert.Equal(50, columns[11].CpuBusyMax);
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Worker")]
+        public void Buckets_ColumnsKeepGapsAndPeaksAtColumnBoundaries()
+        {
+            var buckets = new MachineStatsBuckets();
+            buckets.Add(Sample(0, 10));
+            buckets.Add(Sample(2.5, 100, seconds: 0.1));
+            buckets.Add(Sample(3, 20));
+
+            var columns = buckets.Columns(4);
+
+            Assert.Equal(4, columns.Length);
+            Assert.Equal(10, columns[0].CpuBusyMax);
+            Assert.Equal(0, columns[1].Count);
+            Assert.Equal(100, columns[2].CpuBusyMax);
+            Assert.Equal(20, columns[3].CpuBusyMax);
         }
 
         [Fact]
