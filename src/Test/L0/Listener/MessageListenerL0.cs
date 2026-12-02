@@ -301,8 +301,8 @@ namespace GitHub.Runner.Common.Tests.Listener
 
                 _brokerServer
                    .Setup(x => x.GetRunnerMessageAsync(
-                       expectedSession.SessionId, TaskAgentStatus.Online, It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
-                   .Returns(async (Guid sessionId, TaskAgentStatus status, string runnerVersion, string os, string architecture, bool disableUpdate, CancellationToken cancellationToken) =>
+                       expectedSession.SessionId, TaskAgentStatus.Online, It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<long?>(), false, It.IsAny<CancellationToken>()))
+                   .Returns(async (Guid sessionId, TaskAgentStatus status, string runnerVersion, string os, string architecture, bool disableUpdate, long? lastMessageId, bool useWebSocket, CancellationToken cancellationToken) =>
                    {
                        await Task.Yield();
                        return brokerMessageQueue.Dequeue();
@@ -322,7 +322,7 @@ namespace GitHub.Runner.Common.Tests.Listener
 
                 _brokerServer
                     .Verify(x => x.GetRunnerMessageAsync(
-                    expectedSession.SessionId, TaskAgentStatus.Online, It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Exactly(brokerMessages.Length));
+                    expectedSession.SessionId, TaskAgentStatus.Online, It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<long?>(), false, It.IsAny<CancellationToken>()), Times.Exactly(brokerMessages.Length));
 
                 _credMgr
                     .Verify(x => x.LoadCredentials(true), Times.Exactly(brokerMessages.Length));
@@ -574,8 +574,8 @@ namespace GitHub.Runner.Common.Tests.Listener
                 var counter = 0;
                 _brokerServer
                    .Setup(x => x.GetRunnerMessageAsync(
-                       expectedSession.SessionId, TaskAgentStatus.Online, It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
-                   .Returns(async (Guid sessionId, TaskAgentStatus status, string runnerVersion, string os, string architecture, bool disableUpdate, CancellationToken cancellationToken) =>
+                       expectedSession.SessionId, TaskAgentStatus.Online, It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<long?>(), false, It.IsAny<CancellationToken>()))
+                   .Returns(async (Guid sessionId, TaskAgentStatus status, string runnerVersion, string os, string architecture, bool disableUpdate, long? lastMessageId, bool useWebSocket, CancellationToken cancellationToken) =>
                    {
                        counter++;
                        await Task.Yield();
@@ -601,7 +601,7 @@ namespace GitHub.Runner.Common.Tests.Listener
 
                 _brokerServer
                     .Verify(x => x.GetRunnerMessageAsync(
-                    expectedSession.SessionId, TaskAgentStatus.Online, It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Exactly(brokerMessages.Length + 1));
+                    expectedSession.SessionId, TaskAgentStatus.Online, It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<long?>(), false, It.IsAny<CancellationToken>()), Times.Exactly(brokerMessages.Length + 1));
 
                 _credMgr
                     .Verify(x => x.LoadCredentials(true), Times.Exactly(brokerMessages.Length + 1));
@@ -697,8 +697,8 @@ namespace GitHub.Runner.Common.Tests.Listener
 
                 _brokerServer
                    .Setup(x => x.GetRunnerMessageAsync(
-                       expectedSession.SessionId, TaskAgentStatus.Online, It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
-                   .Returns(async (Guid sessionId, TaskAgentStatus status, string runnerVersion, string os, string architecture, bool disableUpdate, CancellationToken cancellationToken) =>
+                       expectedSession.SessionId, TaskAgentStatus.Online, It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<long?>(), false, It.IsAny<CancellationToken>()))
+                   .Returns(async (Guid sessionId, TaskAgentStatus status, string runnerVersion, string os, string architecture, bool disableUpdate, long? lastMessageId, bool useWebSocket, CancellationToken cancellationToken) =>
                    {
                        await Task.Yield();
                        if (!tc.AllowAuthMigration)
@@ -723,7 +723,7 @@ namespace GitHub.Runner.Common.Tests.Listener
 
                 _brokerServer
                     .Verify(x => x.GetRunnerMessageAsync(
-                    expectedSession.SessionId, TaskAgentStatus.Online, It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Exactly(brokerMessages.Length));
+                    expectedSession.SessionId, TaskAgentStatus.Online, It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<long?>(), false, It.IsAny<CancellationToken>()), Times.Exactly(brokerMessages.Length));
 
                 _credMgr
                     .Verify(x => x.LoadCredentials(true), Times.Exactly(brokerMessages.Length));

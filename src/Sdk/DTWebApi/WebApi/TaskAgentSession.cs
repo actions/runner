@@ -86,6 +86,13 @@ namespace GitHub.DistributedTask.WebApi
             set;
         }
 
+        [DataMember(EmitDefaultValue = false)]
+        public bool UseWebsocket
+        {
+            get;
+            set;
+        }
+
         [DataMember(EmitDefaultValue = false, IsRequired = false)]
         public BrokerMigrationMessage BrokerMigrationMessage
         {

@@ -28,6 +28,8 @@ namespace GitHub.Runner.Listener
         private VssCredentials _creds;
         private VssCredentials _credsV2;
         private TaskAgentSession _session;
+        private long? _lastMessageId;
+        private bool _useWebSocket = true;
         private IRunnerServer _runnerServer;
         private IBrokerServer _brokerServer;
         private ICredentialManager _credMgr;
@@ -107,6 +109,7 @@ namespace GitHub.Runner.Listener
             var taskAgentSession = new TaskAgentSession(sessionName, agent)
             {
                 BrokerSession = true,
+                UseWebsocket = _useWebSocket,
             };
 
             string errorMessage = string.Empty;
@@ -135,9 +138,10 @@ namespace GitHub.Runner.Listener
                     _term.WriteSuccessMessage("Connected to GitHub");
                     _term.WriteLine();
 
+                    _lastMessageId = null;
                     _session = await _brokerServer.CreateSessionAsync(taskAgentSession, token);
 
-                    Trace.Info($"Session created.");
+                    Trace.Info($"Session created. Websocket MessageQueue: {_session.UseWebsocket}");
                     if (encounteringError)
                     {
                         _term.WriteLine($"{DateTime.UtcNow:u}: Runner reconnected.");
@@ -302,6 +306,8 @@ namespace GitHub.Runner.Listener
                                                                         VarUtil.OS,
                                                                         VarUtil.OSArchitecture,
                                                                         _settings.DisableUpdate,
+                                                                        _lastMessageId,
+                                                                        _session.UseWebsocket,
                                                                         _getMessagesTokenSource.Token);
 
                     if (message == null)
@@ -309,6 +315,7 @@ namespace GitHub.Runner.Listener
                         continue;
                     }
 
+                    _lastMessageId = message.MessageId;
                     return message;
                 }
                 catch (OperationCanceledException) when (_getMessagesTokenSource.Token.IsCancellationRequested && !token.IsCancellationRequested)
@@ -320,6 +327,19 @@ namespace GitHub.Runner.Listener
                 {
                     Trace.Info("Get next message has been cancelled.");
                     throw;
+                }
+                catch (MessageWebSocketUnavailableException ex)
+                {
+                    Trace.Warning(ex.Message);
+                    // Legacy delivery does not ACK the queue; keep websocket disabled to avoid replaying those messages.
+                    _useWebSocket = false;
+                    await _brokerServer.DeleteSessionAsync(_session.SessionId, token);
+                    if (await CreateSessionAsync(token) != CreateSessionResult.Success)
+                    {
+                        throw new NonRetryableException("Unable to recreate the broker session without websocket delivery.", ex);
+                    }
+
+                    continue;
                 }
                 catch (TaskAgentAccessTokenExpiredException)
                 {
@@ -425,9 +445,9 @@ namespace GitHub.Runner.Listener
             await RefreshBrokerConnectionAsync();
         }
 
-        public async Task DeleteMessageAsync(TaskAgentMessage message)
+        public Task DeleteMessageAsync(TaskAgentMessage message)
         {
-            await Task.CompletedTask;
+            return _brokerServer.DeleteRunnerMessageAsync(_session.SessionId, message.MessageId);
         }
 
         public async Task AcknowledgeMessageAsync(string runnerRequestId, CancellationToken cancellationToken)

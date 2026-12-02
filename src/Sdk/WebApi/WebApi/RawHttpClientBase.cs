@@ -77,9 +77,17 @@ namespace Sdk.WebApi.WebApi
                     if (!m_isDisposed)
                     {
                         m_isDisposed = true;
-                        m_client.Dispose();
+                        Dispose(true);
                     }
                 }
+            }
+        }
+
+        protected virtual void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                m_client.Dispose();
             }
         }
 

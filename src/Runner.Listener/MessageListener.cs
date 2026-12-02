@@ -280,7 +280,7 @@ namespace GitHub.Runner.Listener
                                                                         VarUtil.OS,
                                                                         VarUtil.OSArchitecture,
                                                                         _settings.DisableUpdate,
-                                                                        token);
+                                                                        token: token);
                     }
 
                     if (message != null)

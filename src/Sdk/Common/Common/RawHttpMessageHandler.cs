@@ -107,7 +107,7 @@ namespace GitHub.Services.Common
             VssTraceActivity traceActivity = VssTraceActivity.Current;
 
             if (!m_appliedServerCertificateValidationCallbackToTransportHandler &&
-                            request.RequestUri.Scheme == "https")
+                (request.RequestUri.Scheme == Uri.UriSchemeHttps || request.RequestUri.Scheme == Uri.UriSchemeWss))
             {
                 HttpClientHandler httpClientHandler = m_transportHandler as HttpClientHandler;
                 if (httpClientHandler != null &&

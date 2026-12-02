@@ -24,7 +24,8 @@ namespace GitHub.Runner.Common
         Task<TaskAgentSession> CreateSessionAsync(TaskAgentSession session, CancellationToken cancellationToken);
         Task DeleteSessionAsync(Guid sessionId, CancellationToken cancellationToken);
 
-        Task<TaskAgentMessage> GetRunnerMessageAsync(Guid? sessionId, TaskAgentStatus status, string version, string os, string architecture, bool disableUpdate, CancellationToken token);
+        Task<TaskAgentMessage> GetRunnerMessageAsync(Guid sessionId, TaskAgentStatus status, string version, string os, string architecture, bool disableUpdate, long? lastMessageId = null, bool useWebSocket = false, CancellationToken token = default);
+        Task DeleteRunnerMessageAsync(Guid sessionId, long messageId);
 
         Task AcknowledgeRunnerRequestAsync(string runnerRequestId, Guid? sessionId, TaskAgentStatus status, string version, string os, string architecture, CancellationToken token);
 
@@ -42,14 +43,25 @@ namespace GitHub.Runner.Common
         private Uri _brokerUri;
         private RawConnection _connection;
         private BrokerHttpClient _brokerHttpClient;
+        private bool _useWebSocketMessageQueue;
+        private readonly Stopwatch _messageSocketLifetime = new();
+
+        // Message websocket outage tracking.
+        private readonly Stopwatch _webSocketOutage = new();
+        private int _webSocketFailures;
 
         private static readonly TimeSpan MinDelayForWebSocketReconnect = TimeSpan.FromSeconds(10);
         private static readonly TimeSpan MaxDelayForWebSocketReconnect = TimeSpan.FromSeconds(300);
+        private static readonly TimeSpan HealthyMessageSocketLifetime = TimeSpan.FromSeconds(60);
+        private static readonly TimeSpan MessageWebSocketFallbackOutage = TimeSpan.FromMinutes(3);
+        private const int MessageWebSocketFallbackFailures = 4;
 
         public async Task ConnectAsync(Uri serverUri, VssCredentials credentials)
         {
             Trace.Entering();
             _brokerUri = serverUri;
+            _brokerHttpClient?.Dispose();
+            EndMessageSocket();
 
             _connection = VssUtil.CreateRawConnection(serverUri, credentials);
             _brokerHttpClient = await _connection.GetClientAsync<BrokerHttpClient>();
@@ -67,18 +79,106 @@ namespace GitHub.Runner.Common
         public async Task<TaskAgentSession> CreateSessionAsync(TaskAgentSession session, CancellationToken cancellationToken)
         {
             CheckConnection();
-            var jobMessage = await _brokerHttpClient.CreateSessionAsync(session, cancellationToken);
-
-            return jobMessage;
+            ResetMessageTransport();
+            var brokerSession = await _brokerHttpClient.CreateSessionAsync(session, cancellationToken);
+            _useWebSocketMessageQueue = brokerSession.UseWebsocket;
+            return brokerSession;
         }
 
-        public Task<TaskAgentMessage> GetRunnerMessageAsync(Guid? sessionId, TaskAgentStatus status, string version, string os, string architecture, bool disableUpdate, CancellationToken cancellationToken)
+        public async Task<TaskAgentMessage> GetRunnerMessageAsync(Guid sessionId, TaskAgentStatus status, string version, string os, string architecture, bool disableUpdate, long? lastMessageId = null, bool useWebSocket = false, CancellationToken cancellationToken = default)
         {
             CheckConnection();
-            var brokerSession = RetryRequest<TaskAgentMessage>(
+            if (!useWebSocket)
+            {
+                return await RetryRequest<TaskAgentMessage>(
                 async () => await _brokerHttpClient.GetRunnerMessageAsync(sessionId, version, status, os, architecture, disableUpdate, cancellationToken), cancellationToken, shouldRetry: ShouldRetryException);
+            }
 
-            return brokerSession;
+            try
+            {
+                if (!_messageSocketLifetime.IsRunning)
+                {
+                    _messageSocketLifetime.Start();
+                    Trace.Info($"Connecting message websocket with status '{status}'.");
+                }
+
+                var message = await _brokerHttpClient.GetRunnerMessageViaWebSocketAsync(sessionId, version, status, os, architecture, disableUpdate, lastMessageId, cancellationToken);
+                if (message != null)
+                {
+                    return message;
+                }
+
+                // A server close is a normal rotation only after the socket proved healthy; an early close counts as a transport failure.
+                var socketLifetime = _messageSocketLifetime.Elapsed;
+                if (socketLifetime < HealthyMessageSocketLifetime)
+                {
+                    throw new WebSocketException($"Message websocket closed by server after {socketLifetime.TotalSeconds:0.#} seconds.");
+                }
+
+                EndMessageSocket();
+                Trace.Info($"Message websocket closed by server after {socketLifetime.TotalSeconds:0.#} seconds, reconnecting.");
+                return null;
+            }
+            catch (Exception ex)
+            {
+                // BrokerHttpClient has already discarded the socket.
+                EndMessageSocket();
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!IsMessageWebSocketTransportFailure(ex))
+                {
+                    throw;
+                }
+
+                RecordMessageWebSocketFailure(ex);
+                // The listener owns connection refresh and backoff, just as it does for HTTP poll failures.
+                throw;
+            }
+        }
+
+        private void RecordMessageWebSocketFailure(Exception ex)
+        {
+            if (!_webSocketOutage.IsRunning)
+            {
+                _webSocketOutage.Restart();
+            }
+
+            _webSocketFailures++;
+            Trace.Info($"Message websocket transport failure {_webSocketFailures} after {_webSocketOutage.Elapsed.TotalSeconds:0.#} seconds of outage.");
+            Trace.Error(ex);
+
+            if (_webSocketOutage.Elapsed >= MessageWebSocketFallbackOutage && _webSocketFailures >= MessageWebSocketFallbackFailures)
+            {
+                throw new MessageWebSocketUnavailableException($"Message websocket unavailable for {_webSocketOutage.Elapsed.TotalSeconds:0} seconds ({_webSocketFailures} failures); recreate the session without websocket delivery.", ex);
+            }
+        }
+
+        private static bool IsMessageWebSocketTransportFailure(Exception ex)
+        {
+            return ex is WebSocketException ||
+                ex is OperationCanceledException ||
+                ex is System.IO.IOException ||
+                ex is System.Net.Http.HttpRequestException ||
+                ex is System.Net.Sockets.SocketException;
+        }
+
+        private void ResetMessageTransport()
+        {
+            _useWebSocketMessageQueue = false;
+            _messageSocketLifetime.Reset();
+            _webSocketOutage.Reset();
+            _webSocketFailures = 0;
+        }
+
+        // Only a socket that stayed open for HealthyMessageSocketLifetime ends an outage.
+        private void EndMessageSocket()
+        {
+            if (_messageSocketLifetime.Elapsed >= HealthyMessageSocketLifetime)
+            {
+                _webSocketOutage.Reset();
+                _webSocketFailures = 0;
+            }
+
+            _messageSocketLifetime.Reset();
         }
 
         public async Task AcknowledgeRunnerRequestAsync(string runnerRequestId, Guid? sessionId, TaskAgentStatus status, string version, string os, string architecture, CancellationToken cancellationToken)
@@ -87,6 +187,17 @@ namespace GitHub.Runner.Common
 
             // No retries
             await _brokerHttpClient.AcknowledgeRunnerRequestAsync(runnerRequestId, sessionId, version, status, os, architecture, cancellationToken);
+        }
+
+        public async Task DeleteRunnerMessageAsync(Guid sessionId, long messageId)
+        {
+            if (!_useWebSocketMessageQueue)
+            {
+                return;
+            }
+
+            CheckConnection();
+            await _brokerHttpClient.AcknowledgeQueueMessageAsync(messageId, sessionId);
         }
 
         public async Task<BrokerWebSocketProbeResult> RunLongPollWebSocketProbeAsync(CancellationToken cancellationToken)
@@ -205,6 +316,7 @@ namespace GitHub.Runner.Common
         {
             CheckConnection();
             await _brokerHttpClient.DeleteSessionAsync(sessionId, cancellationToken);
+            ResetMessageTransport();
         }
 
         public Task UpdateConnectionIfNeeded(Uri serverUri, VssCredentials credentials)
