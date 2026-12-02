@@ -51,8 +51,10 @@ namespace GitHub.Runner.Worker.MachineStats
             lines.Add(headline.ToString());
             lines.Add(buckets.CpuIsProcessorGroup
                 ? "Scope: CPU covers the sampler thread's processor group; memory is host-wide; numbers may include other workloads"
+                : buckets.UsesLinuxProcView
+                    ? "Scope: Linux counters use the /proc view visible to the runner; numbers may include other workloads"
                 : inContainer
-                    ? "Scope: the runner is in a container; numbers are host-wide and may include other workloads"
+                    ? "Scope: the runner is in a container; metrics use the OS view visible to the runner; numbers may include other workloads"
                     : "Scope: host-wide (all processes on this machine)");
 
             var timedSteps = (steps ?? Enumerable.Empty<StepResult>())
@@ -61,7 +63,8 @@ namespace GitHub.Runner.Worker.MachineStats
                 .ThenBy(s => s.Number ?? int.MaxValue)
                 .ToList();
             var columns = buckets.Columns(ChartColumns);
-            var footer = TimeAxis(total.FirstUtc, total.LastUtc, timedSteps);
+            var chartSteps = timedSteps.Where(s => s.StartedAt.Value <= total.LastUtc).ToList();
+            var footer = TimeAxis(total.FirstUtc, total.LastUtc, chartSteps);
 
             lines.Add(string.Empty);
             lines.Add((showCores ? Invariant($"CPU busy, % of {cpuCount} CPUs") : "CPU busy, %") + " (peak per column)");
@@ -104,7 +107,7 @@ namespace GitHub.Runner.Worker.MachineStats
                     string name = StepName(secretMasker.MaskSecrets(step.Name));
                     var window = buckets.Window(step.StartedAt.Value, step.CompletedAt.Value);
                     string duration = Duration(step.CompletedAt.Value - step.StartedAt.Value);
-                    if (window.MemoryCount == 0)
+                    if (window.Count == 0 && window.MemoryCount == 0)
                     {
                         lines.Add(StepRow(marker, name, duration, "-", "-", "-", hasIoWait ? "-" : null));
                         continue;
@@ -116,7 +119,7 @@ namespace GitHub.Runner.Worker.MachineStats
                         duration,
                         window.Count > 0 ? Cpu(window.CpuBusyAvg, cpuCount) : "-",
                         window.Count > 0 ? Cpu(window.CpuBusyMax, cpuCount) : "-",
-                        Bytes(window.MemUsedMax),
+                        window.MemoryCount > 0 ? Bytes(window.MemUsedMax) : "-",
                         hasIoWait ? (window.Count > 0 ? Pct(window.CpuIoWaitAvg) : "-") : null));
                 }
             }

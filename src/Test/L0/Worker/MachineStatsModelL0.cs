@@ -35,6 +35,7 @@ namespace GitHub.Runner.Common.Tests.Worker
             {
                 StartUtc = T0.AddSeconds(second),
                 EndUtc = T0.AddSeconds(second + seconds),
+                MemoryUtc = T0.AddSeconds(second + seconds),
                 Seconds = seconds,
                 CpuTotalTicks = 100 * seconds,
                 CpuBusyTicks = cpu * seconds,
@@ -290,6 +291,7 @@ namespace GitHub.Runner.Common.Tests.Worker
                 {
                     StartUtc = T0.AddSeconds(i),
                     EndUtc = T0.AddSeconds(i),
+                    MemoryUtc = T0.AddSeconds(i),
                     MemTotalBytes = 1000,
                     MemUsedBytes = (ulong)i,
                     SwapUsedBytes = (ulong)i,

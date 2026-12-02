@@ -13,6 +13,8 @@ namespace GitHub.Runner.Worker.MachineStats
 
         public virtual bool CpuIsProcessorGroup => false;
 
+        public virtual bool UsesLinuxProcView => false;
+
         public abstract bool TryRead(out MachineCounters counters);
 
         public static MachineCountersSource ForCurrentOS()
@@ -165,6 +167,8 @@ namespace GitHub.Runner.Worker.MachineStats
         }
 
         public override int CpuCount { get; }
+
+        public override bool UsesLinuxProcView => true;
 
         public override bool TryRead(out MachineCounters counters)
         {

@@ -109,7 +109,12 @@ namespace GitHub.Runner.Worker.MachineStats
             try
             {
                 var source = _source ?? MachineCountersSource.ForCurrentOS();
-                buckets = new MachineStatsBuckets { CpuCount = source.CpuCount, CpuIsProcessorGroup = source.CpuIsProcessorGroup };
+                buckets = new MachineStatsBuckets
+                {
+                    CpuCount = source.CpuCount,
+                    CpuIsProcessorGroup = source.CpuIsProcessorGroup,
+                    UsesLinuxProcView = source.UsesLinuxProcView,
+                };
                 var prev = default(MachineCounters);
                 bool hasPrev = false;
 

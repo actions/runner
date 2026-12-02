@@ -25,6 +25,7 @@ namespace GitHub.Runner.Common.Tests.Worker
             public bool Fail { get; init; }
             public bool ThrowOnCpuCount { get; init; }
             public bool ProcessorGroup { get; init; }
+            public bool LinuxProcView { get; init; }
             public int HoldRead { get; init; }
             public ManualResetEventSlim Hold { get; init; }
             public (int Id, string Name, bool IsBackground, bool IsThreadPoolThread)? ReadThread { get; private set; }
@@ -33,6 +34,8 @@ namespace GitHub.Runner.Common.Tests.Worker
             public override int CpuCount => ThrowOnCpuCount ? throw new InvalidOperationException("no cpus") : 4;
 
             public override bool CpuIsProcessorGroup => ProcessorGroup;
+
+            public override bool UsesLinuxProcView => LinuxProcView;
 
             public override bool TryRead(out MachineCounters counters)
             {
@@ -110,6 +113,8 @@ namespace GitHub.Runner.Common.Tests.Worker
             public override int CpuCount => _inner.CpuCount;
 
             public override bool CpuIsProcessorGroup => _inner.CpuIsProcessorGroup;
+
+            public override bool UsesLinuxProcView => _inner.UsesLinuxProcView;
 
             public override bool TryRead(out MachineCounters counters)
             {
@@ -193,12 +198,13 @@ namespace GitHub.Runner.Common.Tests.Worker
         [Theory]
         [Trait("Level", "L0")]
         [Trait("Category", "Worker")]
-        [InlineData(false)]
-        [InlineData(true)]
-        public async Task StopAsync_MidIntervalReturnsFastWithASample(bool processorGroup)
+        [InlineData(false, false)]
+        [InlineData(true, false)]
+        [InlineData(false, true)]
+        public async Task StopAsync_MidIntervalReturnsFastWithASample(bool processorGroup, bool linuxProcView)
         {
             using var hc = new TestHostContext(this);
-            var source = new FakeSource { ProcessorGroup = processorGroup };
+            var source = new FakeSource { ProcessorGroup = processorGroup, LinuxProcView = linuxProcView };
             var sampler = CreateSampler(hc, source, TimeSpan.FromHours(1));
 
             sampler.Start();
@@ -211,6 +217,7 @@ namespace GitHub.Runner.Common.Tests.Worker
             Assert.Equal(2, source.Reads);
             Assert.Equal(4, buckets.CpuCount);
             Assert.Equal(processorGroup, buckets.CpuIsProcessorGroup);
+            Assert.Equal(linuxProcView, buckets.UsesLinuxProcView);
             Assert.Equal(1, buckets.Total().Count);
             Assert.Equal(30, buckets.Total().CpuBusyAvg, 3);
         }

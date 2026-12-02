@@ -24,6 +24,7 @@ namespace GitHub.Runner.Worker.MachineStats
     {
         public DateTime StartUtc { get; init; }
         public DateTime EndUtc { get; init; }
+        public DateTime MemoryUtc { get; init; }
         public double Seconds { get; init; }
         public double CpuTotalTicks { get; init; }
         public double CpuBusyTicks { get; init; }
@@ -60,6 +61,7 @@ namespace GitHub.Runner.Worker.MachineStats
             {
                 StartUtc = prev.UtcTime,
                 EndUtc = cur.UtcTime,
+                MemoryUtc = cur.UtcTime,
                 Seconds = seconds,
                 CpuTotalTicks = validCpu ? total : 0,
                 CpuBusyTicks = validCpu ? busy : 0,
@@ -81,6 +83,7 @@ namespace GitHub.Runner.Worker.MachineStats
             {
                 StartUtc = current.UtcTime,
                 EndUtc = current.UtcTime,
+                MemoryUtc = current.UtcTime,
                 MemTotalBytes = current.MemTotalBytes,
                 MemUsedBytes = current.MemUsedBytes,
                 SwapUsedBytes = current.SwapUsedBytes,
@@ -106,6 +109,8 @@ namespace GitHub.Runner.Worker.MachineStats
         public double Seconds;
         public DateTime FirstUtc;
         public DateTime LastUtc;
+        public DateTime CpuFirstUtc;
+        public DateTime CpuLastUtc;
         public double CpuTotalTicks;
         public double CpuBusyTicks;
         public double CpuBusyMax;
@@ -114,6 +119,7 @@ namespace GitHub.Runner.Worker.MachineStats
         public double CpuStealTicks;
         public ulong MemTotalBytes;
         public ulong MemUsedMax;
+        public DateTime MemUsedMaxUtc;
         public bool HasSwap;
         public ulong SwapUsedMax;
         public double PsiSeconds;
@@ -143,9 +149,14 @@ namespace GitHub.Runner.Worker.MachineStats
                 LastUtc = s.EndUtc;
             }
 
+            bool firstMemorySample = MemoryCount == 0;
             MemoryCount++;
             MemTotalBytes = Math.Max(MemTotalBytes, s.MemTotalBytes);
-            MemUsedMax = Math.Max(MemUsedMax, s.MemUsedBytes);
+            if (firstMemorySample || s.MemUsedBytes >= MemUsedMax)
+            {
+                MemUsedMax = s.MemUsedBytes;
+                MemUsedMaxUtc = s.MemoryUtc;
+            }
             if (s.SwapUsedBytes is ulong swap)
             {
                 HasSwap = true;
@@ -153,6 +164,14 @@ namespace GitHub.Runner.Worker.MachineStats
             }
             if (s.CpuTotalTicks > 0)
             {
+                if (Count == 0 || s.StartUtc < CpuFirstUtc)
+                {
+                    CpuFirstUtc = s.StartUtc;
+                }
+                if (Count == 0 || s.EndUtc > CpuLastUtc)
+                {
+                    CpuLastUtc = s.EndUtc;
+                }
                 Count++;
                 Seconds += s.Seconds;
                 CpuTotalTicks += s.CpuTotalTicks;
@@ -177,40 +196,71 @@ namespace GitHub.Runner.Worker.MachineStats
 
         public void Merge(in MachineStatsAggregate o)
         {
-            if (o.MemoryCount == 0)
+            Merge(in o, includeCpu: true, includeMemory: true);
+        }
+
+        internal void Merge(in MachineStatsAggregate o, bool includeCpu, bool includeMemory)
+        {
+            bool mergeMemory = includeMemory && o.MemoryCount > 0;
+            bool mergeCpu = includeCpu && o.Count > 0;
+            bool mergePsi = includeCpu && o.PsiCount > 0;
+            if (!mergeMemory && !mergeCpu && !mergePsi)
             {
                 return;
             }
-            if (MemoryCount == 0 || o.FirstUtc < FirstUtc)
+
+            if ((MemoryCount == 0 && Count == 0 && PsiCount == 0) || o.FirstUtc < FirstUtc)
             {
                 FirstUtc = o.FirstUtc;
             }
-            if (MemoryCount == 0 || o.LastUtc > LastUtc)
+            if ((MemoryCount == 0 && Count == 0 && PsiCount == 0) || o.LastUtc > LastUtc)
             {
                 LastUtc = o.LastUtc;
             }
 
-            Count += o.Count;
-            MemoryCount += o.MemoryCount;
-            PsiCount += o.PsiCount;
-            Seconds += o.Seconds;
-            CpuTotalTicks += o.CpuTotalTicks;
-            CpuBusyTicks += o.CpuBusyTicks;
-            CpuBusyMax = Math.Max(CpuBusyMax, o.CpuBusyMax);
-            CpuIoWaitTicks += o.CpuIoWaitTicks;
-            CpuIoWaitMax = Math.Max(CpuIoWaitMax, o.CpuIoWaitMax);
-            CpuStealTicks += o.CpuStealTicks;
-            MemTotalBytes = Math.Max(MemTotalBytes, o.MemTotalBytes);
-            MemUsedMax = Math.Max(MemUsedMax, o.MemUsedMax);
-            HasSwap |= o.HasSwap;
-            SwapUsedMax = Math.Max(SwapUsedMax, o.SwapUsedMax);
-            PsiSeconds += o.PsiSeconds;
-            PsiCpuPctSeconds += o.PsiCpuPctSeconds;
-            PsiCpuMax = Math.Max(PsiCpuMax, o.PsiCpuMax);
-            PsiMemPctSeconds += o.PsiMemPctSeconds;
-            PsiMemMax = Math.Max(PsiMemMax, o.PsiMemMax);
-            PsiIoPctSeconds += o.PsiIoPctSeconds;
-            PsiIoMax = Math.Max(PsiIoMax, o.PsiIoMax);
+            if (mergeCpu)
+            {
+                if (Count == 0 || o.CpuFirstUtc < CpuFirstUtc)
+                {
+                    CpuFirstUtc = o.CpuFirstUtc;
+                }
+                if (Count == 0 || o.CpuLastUtc > CpuLastUtc)
+                {
+                    CpuLastUtc = o.CpuLastUtc;
+                }
+                Count += o.Count;
+                Seconds += o.Seconds;
+                CpuTotalTicks += o.CpuTotalTicks;
+                CpuBusyTicks += o.CpuBusyTicks;
+                CpuBusyMax = Math.Max(CpuBusyMax, o.CpuBusyMax);
+                CpuIoWaitTicks += o.CpuIoWaitTicks;
+                CpuIoWaitMax = Math.Max(CpuIoWaitMax, o.CpuIoWaitMax);
+                CpuStealTicks += o.CpuStealTicks;
+            }
+            if (mergeMemory)
+            {
+                bool firstMemoryAggregate = MemoryCount == 0;
+                MemoryCount += o.MemoryCount;
+                MemTotalBytes = Math.Max(MemTotalBytes, o.MemTotalBytes);
+                if (firstMemoryAggregate || o.MemUsedMax > MemUsedMax || (o.MemUsedMax == MemUsedMax && o.MemUsedMaxUtc > MemUsedMaxUtc))
+                {
+                    MemUsedMax = o.MemUsedMax;
+                    MemUsedMaxUtc = o.MemUsedMaxUtc;
+                }
+                HasSwap |= o.HasSwap;
+                SwapUsedMax = Math.Max(SwapUsedMax, o.SwapUsedMax);
+            }
+            if (mergePsi)
+            {
+                PsiCount += o.PsiCount;
+                PsiSeconds += o.PsiSeconds;
+                PsiCpuPctSeconds += o.PsiCpuPctSeconds;
+                PsiCpuMax = Math.Max(PsiCpuMax, o.PsiCpuMax);
+                PsiMemPctSeconds += o.PsiMemPctSeconds;
+                PsiMemMax = Math.Max(PsiMemMax, o.PsiMemMax);
+                PsiIoPctSeconds += o.PsiIoPctSeconds;
+                PsiIoMax = Math.Max(PsiIoMax, o.PsiIoMax);
+            }
         }
 
         private static double Average(double numerator, double denominator) => denominator > 0 ? numerator / denominator : 0;
@@ -236,6 +286,8 @@ namespace GitHub.Runner.Worker.MachineStats
         public int CpuCount { get; init; }
 
         public bool CpuIsProcessorGroup { get; init; }
+
+        public bool UsesLinuxProcView { get; init; }
 
         public int BucketCount => _used;
 
@@ -270,12 +322,11 @@ namespace GitHub.Runner.Worker.MachineStats
             for (int i = 0; i < _used; i++)
             {
                 ref readonly var b = ref _buckets[i];
-                bool overlaps = b.FirstUtc == b.LastUtc
-                    ? startUtc <= b.FirstUtc && b.FirstUtc < endUtc
-                    : b.FirstUtc < endUtc && b.LastUtc > startUtc;
-                if (overlaps)
+                bool cpuOverlaps = b.Count > 0 && b.CpuFirstUtc < endUtc && b.CpuLastUtc > startUtc;
+                bool memoryPeakInWindow = b.MemoryCount > 0 && startUtc <= b.MemUsedMaxUtc && b.MemUsedMaxUtc < endUtc;
+                if (cpuOverlaps || memoryPeakInWindow)
                 {
-                    window.Merge(in b);
+                    window.Merge(in b, includeCpu: cpuOverlaps, includeMemory: memoryPeakInWindow);
                 }
             }
             return window;

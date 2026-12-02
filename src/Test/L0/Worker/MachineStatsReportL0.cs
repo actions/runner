@@ -20,6 +20,7 @@ namespace GitHub.Runner.Common.Tests.Worker
             {
                 StartUtc = T0.AddSeconds(second),
                 EndUtc = T0.AddSeconds(second + seconds),
+                MemoryUtc = T0.AddSeconds(second + seconds),
                 Seconds = seconds,
                 CpuTotalTicks = 100 * seconds,
                 CpuBusyTicks = cpu * seconds,
@@ -33,9 +34,14 @@ namespace GitHub.Runner.Common.Tests.Worker
             };
         }
 
-        private static MachineStatsBuckets TwoPhaseJob(double? psiCpu = null, int cpuCount = 4, bool cpuIsProcessorGroup = false)
+        private static MachineStatsBuckets TwoPhaseJob(double? psiCpu = null, int cpuCount = 4, bool cpuIsProcessorGroup = false, bool usesLinuxProcView = false)
         {
-            var buckets = new MachineStatsBuckets { CpuCount = cpuCount, CpuIsProcessorGroup = cpuIsProcessorGroup };
+            var buckets = new MachineStatsBuckets
+            {
+                CpuCount = cpuCount,
+                CpuIsProcessorGroup = cpuIsProcessorGroup,
+                UsesLinuxProcView = usesLinuxProcView,
+            };
             for (int i = 0; i < 10; i++)
             {
                 buckets.Add(Sample(i, 10, 2 * GB, ioWait: 4, psiCpu: psiCpu));
@@ -80,6 +86,7 @@ namespace GitHub.Runner.Common.Tests.Worker
             {
                 StartUtc = T0,
                 EndUtc = T0,
+                MemoryUtc = T0,
                 MemTotalBytes = 16 * GB,
                 MemUsedBytes = 8 * GB,
                 SwapUsedBytes = 2 * GB,
@@ -275,12 +282,63 @@ namespace GitHub.Runner.Common.Tests.Worker
         [Fact]
         [Trait("Level", "L0")]
         [Trait("Category", "Worker")]
-        public void Container_SaysHostWideAndKeepsTheHostCpuCount()
+        public void Steps_MemoryPeakUsesItsObservationTime()
+        {
+            var buckets = new MachineStatsBuckets { CpuCount = 4 };
+            buckets.Add(Sample(10, 10, 3 * GB));
+            buckets.Add(Sample(11, 20, 8 * GB));
+            var steps = new[]
+            {
+                Step(1, "First step", 10, 10),
+                Step(2, "Second step", 10, 12),
+            };
+            steps[0].CompletedAt = T0.AddMilliseconds(10_200);
+            steps[1].StartedAt = T0.AddMilliseconds(10_200);
+
+            var lines = MachineStatsReport.Format(buckets, steps, NoSecrets, false, false);
+
+            Assert.Contains(lines, l => l.StartsWith("  1  First step") && l.Contains("10%") && l.Contains("  -"));
+            Assert.Contains(lines, l => l.StartsWith("  2  Second step") && l.Contains("3.0 GB"));
+            Assert.DoesNotContain(lines, l => l.StartsWith("  1  First step") && l.Contains("8.0 GB"));
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Worker")]
+        public void StepsAfterSamplingStopsStayInTheTableWithoutChartMarkers()
+        {
+            var steps = new[]
+            {
+                Step(1, "Build", 0, 10),
+                Step(2, "Upload", 10, 20),
+                Step(3, "After sampling", 21, 22),
+            };
+
+            var lines = MachineStatsReport.Format(TwoPhaseJob(), steps, NoSecrets, false, false);
+
+            Assert.DoesNotContain(lines.Where(line => line.StartsWith("Steps ")), line => line.Contains('3'));
+            Assert.Contains(lines, line => line.StartsWith("  3  After sampling") && line.Contains("  -"));
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Worker")]
+        public void Container_UsesTheRunnerVisibleOsViewAndKeepsTheCpuCount()
         {
             var lines = MachineStatsReport.Format(TwoPhaseJob(), TwoSteps, NoSecrets, inContainer: true, hasIoWait: false);
 
             Assert.StartsWith("CPU avg 50% peak 90% of 4 CPUs, memory peak", lines[0]);
-            Assert.Contains("Scope: the runner is in a container; numbers are host-wide and may include other workloads", lines);
+            Assert.Contains("Scope: the runner is in a container; metrics use the OS view visible to the runner; numbers may include other workloads", lines);
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Worker")]
+        public void LinuxProcScopeDoesNotClaimHostWideMetrics()
+        {
+            var lines = MachineStatsReport.Format(TwoPhaseJob(usesLinuxProcView: true), TwoSteps, NoSecrets, true, false);
+
+            Assert.Contains("Scope: Linux counters use the /proc view visible to the runner; numbers may include other workloads", lines);
         }
 
         [Fact]

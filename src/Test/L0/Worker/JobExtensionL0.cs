@@ -1121,11 +1121,13 @@ namespace GitHub.Runner.Common.Tests.Worker
 
         private static MachineStatsBuckets OneSample()
         {
+            var now = DateTime.UtcNow;
             var buckets = new MachineStatsBuckets { CpuCount = 2 };
             buckets.Add(new MachineSample
             {
-                StartUtc = DateTime.UtcNow.AddSeconds(-1),
-                EndUtc = DateTime.UtcNow,
+                StartUtc = now.AddSeconds(-1),
+                EndUtc = now,
+                MemoryUtc = now,
                 Seconds = 1,
                 CpuTotalTicks = 100,
                 CpuBusyTicks = 42,
@@ -1309,6 +1311,61 @@ namespace GitHub.Runner.Common.Tests.Worker
         [Fact]
         [Trait("Level", "L0")]
         [Trait("Category", "Worker")]
+        public async Task MachineStats_ReportsWhenRunnerEnvironmentOptsIn()
+        {
+            string runnerEnv = Environment.GetEnvironmentVariable(Constants.Variables.Actions.MachineStats);
+            Environment.SetEnvironmentVariable(Constants.Variables.Actions.MachineStats, "true");
+            try
+            {
+                using (TestHostContext hc = CreateTestContext())
+                {
+                    var sampler = SetupMachineStatsSampler(hc, OneSample());
+                    var jobExtension = new JobExtension();
+                    jobExtension.Initialize(hc);
+
+                    await jobExtension.InitializeJob(_jobEc, _message);
+                    await jobExtension.FinalizeJob(_jobEc, _message, DateTime.UtcNow);
+
+                    sampler.Verify(x => x.Start(), Times.Once);
+                    sampler.Verify(x => x.StopAsync(), Times.Once);
+                    Assert.Contains("Machine stats", StepNames());
+                    Assert.Equal("Complete job", StepNames().Last());
+                }
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable(Constants.Variables.Actions.MachineStats, runnerEnv);
+            }
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Worker")]
+        public async Task MachineStats_RealSamplerRunsThroughJobLifecycle()
+        {
+            using (TestHostContext hc = CreateTestContext())
+            {
+                SetupMachineStatsSampler(hc, OneSample());
+                var sampler = new MachineStatsSampler();
+                sampler.Initialize(hc);
+                hc.SetSingleton<IMachineStatsSampler>(sampler);
+                OptInVia("workflowEnv", "true");
+                var jobExtension = new JobExtension();
+                jobExtension.Initialize(hc);
+
+                await jobExtension.InitializeJob(_jobEc, _message);
+                await jobExtension.FinalizeJob(_jobEc, _message, DateTime.UtcNow);
+
+                Assert.Contains("Machine stats", StepNames());
+                Assert.Equal("Complete job", StepNames().Last());
+                Assert.Null(_jobEc.Result);
+                Assert.Null(await sampler.StopAsync());
+            }
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Worker")]
         public async Task MachineStats_NoSamplesMeansNoStep()
         {
             using (TestHostContext hc = CreateTestContext())
@@ -1324,6 +1381,29 @@ namespace GitHub.Runner.Common.Tests.Worker
                 sampler.Verify(x => x.StopAsync(), Times.Once);
                 Assert.DoesNotContain("Machine stats", StepNames());
                 Assert.Equal("Complete job", StepNames().Last());
+            }
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Worker")]
+        public async Task MachineStats_StopTimeoutWithNoResultDoesNotAddAStep()
+        {
+            using (TestHostContext hc = CreateTestContext())
+            {
+                var sampler = SetupMachineStatsSampler(hc, OneSample());
+                sampler.Setup(x => x.StopAsync()).ReturnsAsync((MachineStatsBuckets)null);
+                OptInVia("workflowEnv", "true");
+                var jobExtension = new JobExtension();
+                jobExtension.Initialize(hc);
+
+                await jobExtension.InitializeJob(_jobEc, _message);
+                await jobExtension.FinalizeJob(_jobEc, _message, DateTime.UtcNow);
+
+                sampler.Verify(x => x.StopAsync(), Times.Once);
+                Assert.DoesNotContain("Machine stats", StepNames());
+                Assert.Equal("Complete job", StepNames().Last());
+                Assert.Null(_jobEc.Result);
             }
         }
 
