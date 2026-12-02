@@ -74,8 +74,8 @@ namespace GitHub.Runner.Common.Tests.Worker
         {
             var lines = MachineStatsReport.Format(TwoPhaseJob(), TwoSteps, cpuCount: 4, inContainer: false, hasIoWait: true);
 
-            string checkout = Assert.Single(lines, l => l.TrimStart().StartsWith("Checkout"));
-            string build = Assert.Single(lines, l => l.TrimStart().StartsWith("Build"));
+            string checkout = Assert.Single(lines, l => l.StartsWith("  1  Checkout"));
+            string build = Assert.Single(lines, l => l.StartsWith("  2  Build"));
             Assert.Contains("10s", checkout);
             Assert.Contains("10% (0.4 CPUs)", checkout);
             Assert.Contains("2.0 GB", checkout);
@@ -83,21 +83,67 @@ namespace GitHub.Runner.Common.Tests.Worker
             Assert.Contains("90% (3.6 CPUs)", build);
             Assert.Contains("8.0 GB", build);
             Assert.EndsWith("0%", build);
-            Assert.Contains(lines, l => l.TrimStart().StartsWith("Step") && l.Contains("(of 4 CPUs)") && l.Contains("IO wait avg"));
+            Assert.Contains(lines, l => l.StartsWith("  #  Step") && l.Contains("(of 4 CPUs)") && l.Contains("IO wait avg"));
             Assert.Contains("CPU iowait avg 2% peak 4%, steal avg 0%", lines);
         }
 
         [Fact]
         [Trait("Level", "L0")]
         [Trait("Category", "Worker")]
-        public void Sparklines_ShowTheShapeOfTheJob()
+        public void Charts_DrawTheShapeOfTheJobOnAFixedScale()
         {
-            var lines = MachineStatsReport.Format(TwoPhaseJob(), TwoSteps, cpuCount: 4, inContainer: false, hasIoWait: false);
+            var lines = MachineStatsReport.Format(TwoPhaseJob(), TwoSteps, cpuCount: 4, inContainer: false, hasIoWait: false).ToList();
 
-            string cpu = Assert.Single(lines, l => l.StartsWith("CPU     "));
-            string memory = Assert.Single(lines, l => l.StartsWith("Memory  "));
-            Assert.Equal("CPU     " + new string('▂', 10) + new string('▇', 10), cpu);
-            Assert.Equal("Memory  " + new string('▂', 10) + new string('▅', 10), memory);
+            // 20 samples stretch to 60 columns. 10% is 6 of 64 levels; 90% is 58 (7 full rows and a 2/8 block).
+            int cpu = lines.IndexOf("CPU busy, % of 4 CPUs, peak 90%");
+            Assert.True(cpu > 0);
+            Assert.Equal("100% ┤" + new string(' ', 30) + new string('▂', 30), lines[cpu + 1]);
+            Assert.Equal(" 50% ┤" + new string(' ', 30) + new string('█', 30), lines[cpu + 5]);
+            Assert.Equal("     │" + new string('▆', 30) + new string('█', 30), lines[cpu + 8]);
+            Assert.Equal("  0% └┬" + new string('─', 29) + "┬" + new string('─', 28) + "┬", lines[cpu + 9]);
+
+            // 2 GB and 8 GB of 16 GB are 12.5% (8 levels, one full row) and 50% (32 levels, four full rows).
+            int memory = lines.IndexOf("Memory used, % of 16.0 GB, peak 8.0 GB (50%)");
+            Assert.True(memory > cpu);
+            Assert.Equal(" 50% ┤" + new string(' ', 30) + new string('█', 30), lines[memory + 5]);
+            Assert.Equal("     │" + new string(' ', 30) + new string('█', 30), lines[memory + 6]);
+            Assert.Equal("     │" + new string('█', 60), lines[memory + 8]);
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Worker")]
+        public void Charts_TimeAxisAndStepMarkersLineUpWithTheSteps()
+        {
+            var lines = MachineStatsReport.Format(TwoPhaseJob(), TwoSteps, cpuCount: 4, inContainer: false, hasIoWait: false).ToList();
+
+            string timeLabels = "      0s" + new string(' ', 27) + "10s" + new string(' ', 25) + "20s";
+            string stepMarkers = "Steps 1" + new string(' ', 29) + "2";
+            Assert.Equal(2, lines.Count(l => l == timeLabels));
+            Assert.Equal(2, lines.Count(l => l == stepMarkers));
+            Assert.Equal(lines.IndexOf(timeLabels) + 1, lines.IndexOf(stepMarkers));
+            Assert.Contains(lines, l => l.StartsWith("  1  Checkout"));
+            Assert.Contains(lines, l => l.StartsWith("  2  Build"));
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Worker")]
+        public void Charts_StepsThatStartTogetherKeepTheirOrderAndLongJobsStayInWidth()
+        {
+            var buckets = new MachineStatsBuckets();
+            for (int i = 0; i < 5000; i++)
+            {
+                buckets.Add(Sample(i, i % 100, 4 * GB));
+            }
+            var steps = Enumerable.Range(1, 40).Select(n => Step(n, "step " + n, 0, 1)).ToArray();
+
+            var lines = MachineStatsReport.Format(buckets, steps, cpuCount: 2, inContainer: false, hasIoWait: false);
+
+            Assert.Contains("Steps 123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ", lines);
+            Assert.Contains(lines, l => l.StartsWith("  Z  step 35"));
+            Assert.Contains(lines, l => l.StartsWith("     step 36"));
+            Assert.All(lines.Where(l => l.Contains('┤') || l.Contains('│') || l.Contains('└')), l => Assert.True(l.Length <= 6 + MachineStatsReport.ChartColumns, l));
         }
 
         [Fact]
@@ -169,7 +215,7 @@ namespace GitHub.Runner.Common.Tests.Worker
             var lines = MachineStatsReport.Format(buckets, Array.Empty<StepResult>(), 2, false, false);
 
             Assert.DoesNotContain("swap", lines[0]);
-            Assert.DoesNotContain(lines, l => l.TrimStart().StartsWith("Step"));
+            Assert.DoesNotContain(lines, l => l.StartsWith("Steps") || l.Contains("Duration"));
         }
 
         [Theory]

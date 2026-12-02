@@ -8,9 +8,12 @@ namespace GitHub.Runner.Worker.MachineStats
 {
     public static class MachineStatsReport
     {
-        public const int SparklineColumns = 60;
+        public const int ChartColumns = 60;
+        public const int ChartRows = 8;
         public const int StepNameWidth = 40;
-        private const string SparkChars = "▁▂▃▄▅▆▇█";
+        private const string PartialBlocks = "▁▂▃▄▅▆▇";
+        private const string StepMarkers = "123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+        private const string AxisPad = "      ";
 
         public static IReadOnlyList<string> Format(MachineStatsBuckets buckets, IEnumerable<StepResult> steps, int cpuCount, bool inContainer, bool hasIoWait)
         {
@@ -49,9 +52,25 @@ namespace GitHub.Runner.Worker.MachineStats
                 ? "Scope: the runner is in a container; numbers are host-wide and may include other workloads"
                 : "Scope: host-wide (all processes on this machine)");
 
-            var columns = buckets.Columns(SparklineColumns);
-            lines.Add("CPU     " + Sparkline(columns, c => c.CpuBusyMax));
-            lines.Add("Memory  " + Sparkline(columns, c => Ratio(c.MemUsedMax, c.MemTotalBytes)));
+            var timedSteps = (steps ?? Enumerable.Empty<StepResult>())
+                .Where(s => s?.StartedAt != null && s.CompletedAt != null)
+                .OrderBy(s => s.StartedAt.Value)
+                .ThenBy(s => s.Number ?? int.MaxValue)
+                .ToList();
+            var columns = buckets.Columns(ChartColumns);
+            var footer = TimeAxis(total.FirstUtc, total.LastUtc, timedSteps);
+
+            lines.Add(string.Empty);
+            lines.Add((showCores ? Invariant($"CPU busy, % of {cpuCount} CPUs") : "CPU busy, %") + ", peak " + Pct(total.CpuBusyMax));
+            lines.AddRange(Chart(columns, c => c.CpuBusyMax));
+            lines.AddRange(footer);
+
+            lines.Add(string.Empty);
+            lines.Add("Memory used, % of " + Bytes(total.MemTotalBytes) + ", peak " + Bytes(total.MemUsedMax)
+                + " (" + Pct(Ratio(total.MemUsedMax, total.MemTotalBytes)) + ")");
+            lines.AddRange(Chart(columns, c => Ratio(c.MemUsedMax, c.MemTotalBytes)));
+            lines.AddRange(footer);
+            lines.Add(string.Empty);
 
             if (hasIoWait)
             {
@@ -64,26 +83,24 @@ namespace GitHub.Runner.Worker.MachineStats
                           $"memory avg {Pct(total.PsiMemAvg)} peak {Pct(total.PsiMemMax)}, io avg {Pct(total.PsiIoAvg)} peak {Pct(total.PsiIoMax)}");
             }
 
-            var timedSteps = (steps ?? Enumerable.Empty<StepResult>())
-                .Where(s => s?.StartedAt != null && s.CompletedAt != null)
-                .OrderBy(s => s.StartedAt.Value)
-                .ThenBy(s => s.Number ?? int.MaxValue)
-                .ToList();
             if (timedSteps.Count > 0)
             {
                 string coresNote = showCores ? Invariant($" (of {cpuCount} CPUs)") : string.Empty;
-                lines.Add(StepRow("Step", "Duration", "CPU avg" + coresNote, "CPU peak", "Memory peak", hasIoWait ? "IO wait avg" : null));
-                foreach (var step in timedSteps)
+                lines.Add(StepRow("#", "Step", "Duration", "CPU avg" + coresNote, "CPU peak", "Memory peak", hasIoWait ? "IO wait avg" : null));
+                for (int i = 0; i < timedSteps.Count; i++)
                 {
+                    var step = timedSteps[i];
+                    string marker = Marker(i)?.ToString() ?? string.Empty;
                     var window = buckets.Window(step.StartedAt.Value, step.CompletedAt.Value);
                     string duration = Duration(step.CompletedAt.Value - step.StartedAt.Value);
                     if (window.Count == 0)
                     {
-                        lines.Add(StepRow(StepName(step.Name), duration, "-", "-", "-", hasIoWait ? "-" : null));
+                        lines.Add(StepRow(marker, StepName(step.Name), duration, "-", "-", "-", hasIoWait ? "-" : null));
                         continue;
                     }
 
                     lines.Add(StepRow(
+                        marker,
                         StepName(step.Name),
                         duration,
                         Cpu(window.CpuBusyAvg, showCores ? cpuCount : 0),
@@ -97,16 +114,91 @@ namespace GitHub.Runner.Worker.MachineStats
             return lines;
         }
 
-        internal static string Sparkline(MachineStatsAggregate[] columns, Func<MachineStatsAggregate, double> pct)
+        // A bar chart on a fixed 0-100% scale. Each row holds eight levels, so the chart resolves
+        // ChartRows * 8 steps. Fewer columns than ChartColumns stretch to the full width.
+        private static List<string> Chart(MachineStatsAggregate[] columns, Func<MachineStatsAggregate, double> pct)
         {
-            var sb = new StringBuilder(columns.Length);
-            foreach (var column in columns)
+            var eighths = new int[ChartColumns];
+            for (int x = 0; x < ChartColumns; x++)
             {
-                int level = (int)Math.Round(Math.Clamp(pct(column), 0, 100) / 100 * (SparkChars.Length - 1));
-                sb.Append(SparkChars[level]);
+                var column = columns[(int)((long)x * columns.Length / ChartColumns)];
+                eighths[x] = (int)Math.Round(Math.Clamp(pct(column), 0, 100) / 100 * ChartRows * 8);
             }
-            return sb.ToString();
+
+            var rows = new List<string>(ChartRows + 1);
+            for (int row = ChartRows - 1; row >= 0; row--)
+            {
+                string label = row == ChartRows - 1 ? "100% ┤" : row == ChartRows / 2 - 1 ? " 50% ┤" : "     │";
+                var sb = new StringBuilder(label, AxisPad.Length + ChartColumns);
+                for (int x = 0; x < ChartColumns; x++)
+                {
+                    int fill = Math.Clamp(eighths[x] - row * 8, 0, 8);
+                    sb.Append(fill == 0 ? ' ' : fill == 8 ? '█' : PartialBlocks[fill - 1]);
+                }
+                rows.Add(sb.ToString().TrimEnd());
+            }
+
+            var axis = new StringBuilder("  0% └").Append('─', ChartColumns);
+            axis[AxisPad.Length] = '┬';
+            axis[AxisPad.Length + ChartColumns / 2] = '┬';
+            axis[AxisPad.Length + ChartColumns - 1] = '┬';
+            rows.Add(axis.ToString());
+            return rows;
         }
+
+        // Elapsed-time labels under the axis ticks, then one marker per step at the column where it started.
+        // A marker that lands on a taken column moves right, so every step keeps its order.
+        private static List<string> TimeAxis(DateTime firstUtc, DateTime lastUtc, IReadOnlyList<StepResult> timedSteps)
+        {
+            var span = lastUtc - firstUtc;
+            var labels = new char[ChartColumns];
+            Array.Fill(labels, ' ');
+            Place(labels, Duration(TimeSpan.Zero), 0);
+            string middle = Duration(span / 2);
+            Place(labels, middle, ChartColumns / 2 - middle.Length / 2);
+            string end = Duration(span);
+            Place(labels, end, ChartColumns - end.Length);
+
+            var result = new List<string> { (AxisPad + new string(labels)).TrimEnd() };
+            if (timedSteps.Count == 0)
+            {
+                return result;
+            }
+
+            var markers = new char[ChartColumns];
+            Array.Fill(markers, ' ');
+            for (int i = 0; i < timedSteps.Count; i++)
+            {
+                if (Marker(i) is not char marker)
+                {
+                    break;
+                }
+                int x = span <= TimeSpan.Zero
+                    ? 0
+                    : (int)Math.Clamp(Math.Floor((timedSteps[i].StartedAt.Value - firstUtc) / span * ChartColumns), 0, ChartColumns - 1);
+                while (x < ChartColumns && markers[x] != ' ')
+                {
+                    x++;
+                }
+                if (x < ChartColumns)
+                {
+                    markers[x] = marker;
+                }
+            }
+            result.Add(("Steps " + new string(markers)).TrimEnd());
+            return result;
+        }
+
+        private static void Place(char[] buffer, string text, int start)
+        {
+            start = Math.Clamp(start, 0, Math.Max(0, buffer.Length - text.Length));
+            for (int i = 0; i < text.Length && start + i < buffer.Length; i++)
+            {
+                buffer[start + i] = text[i];
+            }
+        }
+
+        private static char? Marker(int stepIndex) => stepIndex < StepMarkers.Length ? StepMarkers[stepIndex] : null;
 
         internal static string Bytes(ulong bytes)
         {
@@ -152,9 +244,9 @@ namespace GitHub.Runner.Worker.MachineStats
         }
 
         // Rows are indented so a step name can never start a line with a log command such as ##[group].
-        private static string StepRow(string name, string duration, string cpuAvg, string cpuPeak, string memPeak, string ioWait)
+        private static string StepRow(string marker, string name, string duration, string cpuAvg, string cpuPeak, string memPeak, string ioWait)
         {
-            string row = Invariant($"  {name,-StepNameWidth}  {duration,-8}  {cpuAvg,-22}  {cpuPeak,-17}  {memPeak,-11}");
+            string row = Invariant($"  {marker,-2} {name,-StepNameWidth}  {duration,-8}  {cpuAvg,-22}  {cpuPeak,-17}  {memPeak,-11}");
             return (ioWait == null ? row : row + "  " + ioWait).TrimEnd();
         }
 
