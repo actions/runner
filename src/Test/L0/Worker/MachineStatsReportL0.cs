@@ -149,6 +149,30 @@ namespace GitHub.Runner.Common.Tests.Worker
         [Fact]
         [Trait("Level", "L0")]
         [Trait("Category", "Worker")]
+        public void Charts_StepsThatStartAtTheEndStillGetAMarker()
+        {
+            var buckets = new MachineStatsBuckets();
+            for (int i = 0; i < 60; i++)
+            {
+                buckets.Add(Sample(i, 50, 4 * GB));
+            }
+            var steps = new[]
+            {
+                Step(1, "Build", 0, 59),
+                Step(2, "Upload", 59, 60),
+                Step(3, "Post checkout", 59, 60),
+                Step(4, "Cleanup", 59, 60),
+            };
+
+            var lines = MachineStatsReport.Format(buckets, steps, cpuCount: 2, inContainer: false, hasIoWait: false);
+
+            Assert.Contains("Steps 1" + new string(' ', MachineStatsReport.ChartColumns - 4) + "234", lines);
+            Assert.Contains(lines, l => l.StartsWith("  4  Cleanup"));
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Worker")]
         public void Container_SaysHostWideAndDropsCpuCounts()
         {
             var lines = MachineStatsReport.Format(TwoPhaseJob(), TwoSteps, cpuCount: 4, inContainer: true, hasIoWait: false);

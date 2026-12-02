@@ -147,7 +147,7 @@ namespace GitHub.Runner.Worker.MachineStats
         }
 
         // Elapsed-time labels under the axis ticks, then one marker per step at the column where it started.
-        // A marker that lands on a taken column moves right, so every step keeps its order.
+        // Markers that share a column spread out in step order, so every marked step stays visible.
         private static List<string> TimeAxis(DateTime firstUtc, DateTime lastUtc, IReadOnlyList<StepResult> timedSteps)
         {
             var span = lastUtc - firstUtc;
@@ -165,25 +165,25 @@ namespace GitHub.Runner.Worker.MachineStats
                 return result;
             }
 
-            var markers = new char[ChartColumns];
-            Array.Fill(markers, ' ');
-            for (int i = 0; i < timedSteps.Count; i++)
+            int count = Math.Min(timedSteps.Count, StepMarkers.Length);
+            var at = new int[count];
+            for (int i = 0; i < count; i++)
             {
-                if (Marker(i) is not char marker)
-                {
-                    break;
-                }
                 int x = span <= TimeSpan.Zero
                     ? 0
                     : (int)Math.Clamp(Math.Floor((timedSteps[i].StartedAt.Value - firstUtc) / span * ChartColumns), 0, ChartColumns - 1);
-                while (x < ChartColumns && markers[x] != ' ')
-                {
-                    x++;
-                }
-                if (x < ChartColumns)
-                {
-                    markers[x] = marker;
-                }
+                at[i] = i == 0 ? x : Math.Max(x, at[i - 1] + 1);
+            }
+            for (int i = count - 1; i >= 0; i--)
+            {
+                at[i] = Math.Min(at[i], i == count - 1 ? ChartColumns - 1 : at[i + 1] - 1);
+            }
+
+            var markers = new char[ChartColumns];
+            Array.Fill(markers, ' ');
+            for (int i = 0; i < count; i++)
+            {
+                markers[at[i]] = StepMarkers[i];
             }
             result.Add(("Steps " + new string(markers)).TrimEnd());
             return result;
