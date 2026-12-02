@@ -177,6 +177,17 @@ namespace GitHub.Runner.Common.Tests.Worker
                 Assert.Equal(7UL, withPsi.PsiMemSomeUs);
                 Assert.Equal(9UL, withPsi.PsiIoSomeUs);
 
+                File.WriteAllText(Path.Combine(root, "pressure", "memory"), "garbage\n");
+                Assert.True(withPressure.TryRead(out var badMemPsi));
+                Assert.Equal(16365432UL * 1024, badMemPsi.MemTotalBytes);
+                Assert.Equal(123456789UL, badMemPsi.PsiCpuSomeUs);
+                Assert.Null(badMemPsi.PsiMemSomeUs);
+                Assert.Equal(9UL, badMemPsi.PsiIoSomeUs);
+
+                File.WriteAllText(Path.Combine(root, "pressure", "memory"), "some avg10=0.00 avg60=0.00 avg300=0.00 total=8\n");
+                Assert.True(withPressure.TryRead(out var recovered));
+                Assert.Equal(8UL, recovered.PsiMemSomeUs);
+
                 File.Delete(Path.Combine(root, "stat"));
                 Assert.False(withPressure.TryRead(out _));
                 Assert.ThrowsAny<IOException>(() => new LinuxMachineCountersSource(root));
@@ -185,6 +196,19 @@ namespace GitHub.Runner.Common.Tests.Worker
             {
                 Directory.Delete(root, recursive: true);
             }
+        }
+
+        [Theory]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Worker")]
+        [InlineData(100, 150, 30, true, 80UL)]
+        [InlineData(100, 100, 0, true, 0UL)]
+        [InlineData(200, 150, 30, false, 0UL)]
+        [InlineData(-1, 150, 30, false, 0UL)]
+        public void WindowsBusyTicks_RejectsATornSystemTimesRead(long idle, long kernelIncludingIdle, long user, bool ok, ulong busy)
+        {
+            Assert.Equal(ok, WindowsMachineCountersSource.TryBusyTicks(idle, kernelIncludingIdle, user, out ulong actual));
+            Assert.Equal(busy, actual);
         }
 
         [Fact]

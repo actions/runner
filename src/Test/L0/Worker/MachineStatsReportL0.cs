@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using GitHub.Actions.RunService.WebApi;
+using GitHub.DistributedTask.Logging;
 using GitHub.Runner.Worker.MachineStats;
 using Xunit;
 
@@ -11,6 +12,7 @@ namespace GitHub.Runner.Common.Tests.Worker
     {
         private const ulong GB = 1024UL * 1024 * 1024;
         private static readonly DateTime T0 = new(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        private static readonly ISecretMasker NoSecrets = new SecretMasker();
 
         private static MachineSample Sample(int second, double cpu, ulong memUsed, double ioWait = 0, double? psiCpu = null, ulong? swap = 0)
         {
@@ -60,7 +62,7 @@ namespace GitHub.Runner.Common.Tests.Worker
         [Trait("Category", "Worker")]
         public void Headline_SummarizesCpuMemorySwapAndSampleCount()
         {
-            var lines = MachineStatsReport.Format(TwoPhaseJob(), TwoSteps, inContainer: false, hasIoWait: false);
+            var lines = MachineStatsReport.Format(TwoPhaseJob(), TwoSteps, NoSecrets, inContainer: false, hasIoWait: false);
 
             Assert.Equal("CPU avg 50% peak 90% of 4 CPUs, memory peak 8.0 GB of 16.0 GB (50%), swap peak 0 B, 20 samples", lines[0]);
             Assert.Equal("Scope: host-wide (all processes on this machine)", lines[1]);
@@ -72,7 +74,7 @@ namespace GitHub.Runner.Common.Tests.Worker
         [Trait("Category", "Worker")]
         public void Steps_EachGetTheirOwnWindowStats()
         {
-            var lines = MachineStatsReport.Format(TwoPhaseJob(), TwoSteps, inContainer: false, hasIoWait: true);
+            var lines = MachineStatsReport.Format(TwoPhaseJob(), TwoSteps, NoSecrets, inContainer: false, hasIoWait: true);
 
             string checkout = Assert.Single(lines, l => l.StartsWith("  1  Checkout"));
             string build = Assert.Single(lines, l => l.StartsWith("  2  Build"));
@@ -92,7 +94,7 @@ namespace GitHub.Runner.Common.Tests.Worker
         [Trait("Category", "Worker")]
         public void Charts_DrawTheShapeOfTheJobOnAFixedScale()
         {
-            var lines = MachineStatsReport.Format(TwoPhaseJob(), TwoSteps, inContainer: false, hasIoWait: false).ToList();
+            var lines = MachineStatsReport.Format(TwoPhaseJob(), TwoSteps, NoSecrets, inContainer: false, hasIoWait: false).ToList();
 
             int cpu = lines.IndexOf("CPU busy, % of 4 CPUs (peak per column)");
             Assert.True(cpu > 0);
@@ -113,7 +115,7 @@ namespace GitHub.Runner.Common.Tests.Worker
         [Trait("Category", "Worker")]
         public void Charts_TimeAxisAndStepMarkersLineUpWithTheSteps()
         {
-            var lines = MachineStatsReport.Format(TwoPhaseJob(), TwoSteps, inContainer: false, hasIoWait: false).ToList();
+            var lines = MachineStatsReport.Format(TwoPhaseJob(), TwoSteps, NoSecrets, inContainer: false, hasIoWait: false).ToList();
 
             string timeLabels = "      0s" + new string(' ', 27) + "10s" + new string(' ', 25) + "20s";
             string stepMarkers = "Steps 1" + new string(' ', 29) + "2";
@@ -136,7 +138,7 @@ namespace GitHub.Runner.Common.Tests.Worker
             }
             var steps = Enumerable.Range(1, 40).Select(n => Step(n, "step " + n, 0, 1)).ToArray();
 
-            var lines = MachineStatsReport.Format(buckets, steps, inContainer: false, hasIoWait: false);
+            var lines = MachineStatsReport.Format(buckets, steps, NoSecrets, inContainer: false, hasIoWait: false);
 
             Assert.Contains("Steps 123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ", lines);
             Assert.Contains(lines, l => l.StartsWith("  Z  step 35"));
@@ -162,7 +164,7 @@ namespace GitHub.Runner.Common.Tests.Worker
                 Step(4, "Cleanup", 59, 60),
             };
 
-            var lines = MachineStatsReport.Format(buckets, steps, inContainer: false, hasIoWait: false);
+            var lines = MachineStatsReport.Format(buckets, steps, NoSecrets, inContainer: false, hasIoWait: false);
 
             Assert.Contains("Steps 1" + new string(' ', MachineStatsReport.ChartColumns - 4) + "234", lines);
             Assert.Contains(lines, l => l.StartsWith("  4  Cleanup"));
@@ -173,7 +175,7 @@ namespace GitHub.Runner.Common.Tests.Worker
         [Trait("Category", "Worker")]
         public void Container_SaysHostWideAndKeepsTheHostCpuCount()
         {
-            var lines = MachineStatsReport.Format(TwoPhaseJob(), TwoSteps, inContainer: true, hasIoWait: false);
+            var lines = MachineStatsReport.Format(TwoPhaseJob(), TwoSteps, NoSecrets, inContainer: true, hasIoWait: false);
 
             Assert.StartsWith("CPU avg 50% peak 90% of 4 CPUs, memory peak", lines[0]);
             Assert.Contains("Scope: the runner is in a container; numbers are host-wide and may include other workloads", lines);
@@ -184,7 +186,7 @@ namespace GitHub.Runner.Common.Tests.Worker
         [Trait("Category", "Worker")]
         public void UnknownCpuCount_DropsCpuConversions()
         {
-            var lines = MachineStatsReport.Format(TwoPhaseJob(cpuCount: 0), TwoSteps, inContainer: false, hasIoWait: false);
+            var lines = MachineStatsReport.Format(TwoPhaseJob(cpuCount: 0), TwoSteps, NoSecrets, inContainer: false, hasIoWait: false);
 
             Assert.StartsWith("CPU avg 50% peak 90%, memory peak", lines[0]);
             Assert.Contains("CPU busy, % (peak per column)", lines);
@@ -203,8 +205,8 @@ namespace GitHub.Runner.Common.Tests.Worker
                 buckets.Add(Sample(i, 50, 4 * GB));
             }
 
-            var longJob = MachineStatsReport.Format(buckets, new[] { Step(1, "Build", 0, 3000) }, inContainer: false, hasIoWait: false);
-            var shortJob = MachineStatsReport.Format(TwoPhaseJob(), TwoSteps, inContainer: false, hasIoWait: false);
+            var longJob = MachineStatsReport.Format(buckets, new[] { Step(1, "Build", 0, 3000) }, NoSecrets, inContainer: false, hasIoWait: false);
+            var shortJob = MachineStatsReport.Format(TwoPhaseJob(), TwoSteps, NoSecrets, inContainer: false, hasIoWait: false);
 
             Assert.Equal(4, buckets.SamplesPerBucket);
             Assert.Contains("Step resolution: 4s; a short step also includes data from the steps around it", longJob);
@@ -217,8 +219,8 @@ namespace GitHub.Runner.Common.Tests.Worker
         [Trait("Category", "Worker")]
         public void Pressure_ShownOnlyWhenAvailable()
         {
-            var withPsi = MachineStatsReport.Format(TwoPhaseJob(psiCpu: 12), TwoSteps, false, true);
-            var withoutPsi = MachineStatsReport.Format(TwoPhaseJob(), TwoSteps, false, true);
+            var withPsi = MachineStatsReport.Format(TwoPhaseJob(psiCpu: 12), TwoSteps, NoSecrets, false, true);
+            var withoutPsi = MachineStatsReport.Format(TwoPhaseJob(), TwoSteps, NoSecrets, false, true);
 
             Assert.Contains("Pressure (share of time some tasks stalled): cpu avg 12% peak 12%, memory avg 0% peak 0%, io avg 0% peak 0%", withPsi);
             Assert.DoesNotContain(withoutPsi, l => l.StartsWith("Pressure"));
@@ -238,7 +240,7 @@ namespace GitHub.Runner.Common.Tests.Worker
                 null,
             };
 
-            var lines = MachineStatsReport.Format(TwoPhaseJob(), steps, false, false);
+            var lines = MachineStatsReport.Format(TwoPhaseJob(), steps, NoSecrets, false, false);
 
             Assert.DoesNotContain(lines, l => l.Contains("never ran"));
             Assert.DoesNotContain(lines, l => l.StartsWith("##["));
@@ -260,7 +262,7 @@ namespace GitHub.Runner.Common.Tests.Worker
                 Step(2, new string('x', MachineStatsReport.StepNameWidth - 2) + "\U0001F600tail", 10, 20),
             };
 
-            var lines = MachineStatsReport.Format(TwoPhaseJob(), steps, false, false);
+            var lines = MachineStatsReport.Format(TwoPhaseJob(), steps, NoSecrets, false, false);
 
             Assert.Contains(lines, l => l.StartsWith("  1  one two three four"));
             Assert.Contains(lines, l => l.StartsWith("  2  " + new string('x', MachineStatsReport.StepNameWidth - 2) + "…"));
@@ -270,10 +272,32 @@ namespace GitHub.Runner.Common.Tests.Worker
         [Fact]
         [Trait("Level", "L0")]
         [Trait("Category", "Worker")]
+        public void Steps_NamesAreMaskedBeforeTheyAreCleanedOrCut()
+        {
+            var masker = new SecretMasker();
+            masker.AddValue("hunter2-crosses-the-cut");
+            masker.AddValue("tab\tsecret");
+            string prefix = new string('x', MachineStatsReport.StepNameWidth - 10);
+            var steps = new[]
+            {
+                Step(1, "use tab\tsecret here", 0, 10),
+                Step(2, prefix + "hunter2-crosses-the-cut", 10, 20),
+            };
+
+            var lines = MachineStatsReport.Format(TwoPhaseJob(), steps, masker, false, false);
+
+            Assert.Contains(lines, l => l.StartsWith("  1  use *** here"));
+            Assert.Contains(lines, l => l.StartsWith("  2  " + prefix + "***"));
+            Assert.DoesNotContain(lines, l => l.Contains("hunter") || l.Contains("tab secret"));
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Worker")]
         public void NoSamplesOrNullBuckets_GiveNothing()
         {
-            Assert.Empty(MachineStatsReport.Format(new MachineStatsBuckets { CpuCount = 4 }, null, false, false));
-            Assert.Empty(MachineStatsReport.Format(null, TwoSteps, false, false));
+            Assert.Empty(MachineStatsReport.Format(new MachineStatsBuckets { CpuCount = 4 }, null, NoSecrets, false, false));
+            Assert.Empty(MachineStatsReport.Format(null, TwoSteps, NoSecrets, false, false));
         }
 
         [Fact]
@@ -284,7 +308,7 @@ namespace GitHub.Runner.Common.Tests.Worker
             var buckets = new MachineStatsBuckets { CpuCount = 2 };
             buckets.Add(Sample(0, 50, 4 * GB, swap: null));
 
-            var lines = MachineStatsReport.Format(buckets, Array.Empty<StepResult>(), false, false);
+            var lines = MachineStatsReport.Format(buckets, Array.Empty<StepResult>(), NoSecrets, false, false);
 
             Assert.DoesNotContain("swap", lines[0]);
             Assert.DoesNotContain(lines, l => l.StartsWith("Steps") || l.Contains("Duration"));

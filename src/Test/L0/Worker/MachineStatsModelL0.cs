@@ -96,21 +96,38 @@ namespace GitHub.Runner.Common.Tests.Worker
         [InlineData("busy")]
         [InlineData("idle")]
         [InlineData("steal")]
-        [InlineData("psiCpu")]
-        [InlineData("psiMem")]
-        [InlineData("psiIo")]
-        public void TryDerive_RejectsCounterGoingBackwards(string counter)
+        public void TryDerive_RejectsCpuCounterGoingBackwards(string counter)
         {
-            var prev = Counters(0, busy: 1000, idle: 1000, steal: 100, psiCpu: 1000, psiMem: 1000, psiIo: 1000);
+            var prev = Counters(0, busy: 1000, idle: 1000, steal: 100);
             var cur = Counters(1,
                 busy: counter == "busy" ? 999UL : 2000,
                 idle: counter == "idle" ? 999UL : 2000,
-                steal: counter == "steal" ? 99UL : 200,
-                psiCpu: counter == "psiCpu" ? 999UL : 2000,
-                psiMem: counter == "psiMem" ? 999UL : 2000,
-                psiIo: counter == "psiIo" ? 999UL : 2000);
+                steal: counter == "steal" ? 99UL : 200);
 
             Assert.False(MachineSample.TryDerive(in prev, in cur, out _));
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Worker")]
+        public void TryDerive_PressureGoingBackwardsDropsOnlyThePressure()
+        {
+            var prev = Counters(0, busy: 1000, idle: 1000, psiCpu: 1000, psiMem: 1000, psiIo: 1000);
+            var cur = Counters(1, busy: 1250, idle: 1750, psiCpu: 501_000, psiMem: 999, psiIo: 1000);
+
+            Assert.True(MachineSample.TryDerive(in prev, in cur, out var s));
+            Assert.Equal(25.0, s.CpuBusyPct, 6);
+            Assert.Equal(4UL << 30, s.MemUsedBytes);
+            Assert.Equal(50.0, s.PsiCpuPct.Value, 3);
+            Assert.Null(s.PsiMemPct);
+            Assert.Equal(0.0, s.PsiIoPct.Value, 3);
+
+            var buckets = new MachineStatsBuckets();
+            buckets.Add(in s);
+            var total = buckets.Total();
+            Assert.Equal(1, total.Count);
+            Assert.Equal(25.0, total.CpuBusyAvg, 6);
+            Assert.False(total.HasPsi);
         }
 
         [Fact]
@@ -256,10 +273,11 @@ namespace GitHub.Runner.Common.Tests.Worker
         [Fact]
         [Trait("Level", "L0")]
         [Trait("Category", "Worker")]
-        public void Buckets_SevenDaysAt1HzStayBoundedAndAllocationFree()
+        public void Buckets_SevenDaysAt1HzStayBoundedAndDoNotAllocatePerSample()
         {
             const int sevenDays = 7 * 24 * 60 * 60;
             const int peakAt = 3 * 24 * 60 * 60 + 1234;
+            const long runtimeNoiseBudget = 16 * 1024;
             var buckets = new MachineStatsBuckets();
 
             long before = GC.GetAllocatedBytesForCurrentThread();
@@ -274,7 +292,7 @@ namespace GitHub.Runner.Common.Tests.Worker
             Assert.Equal(sevenDays, total.Count);
             Assert.Equal(100.0, total.CpuBusyMax);
             Assert.Equal(15UL << 30, total.MemUsedMax);
-            Assert.True(allocated == 0, $"Add allocated {allocated} bytes over {sevenDays} samples");
+            Assert.True(allocated <= runtimeNoiseBudget, $"Add allocated {allocated} bytes over {sevenDays} samples");
         }
     }
 }

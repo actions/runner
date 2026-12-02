@@ -1210,6 +1210,28 @@ namespace GitHub.Runner.Common.Tests.Worker
         [Fact]
         [Trait("Level", "L0")]
         [Trait("Category", "Worker")]
+        public async Task MachineStats_StopsWhenSetupFails()
+        {
+            using (TestHostContext hc = CreateTestContext())
+            {
+                var sampler = SetupMachineStatsSampler(hc, OneSample());
+                _actionManager.Setup(x => x.PrepareActionsAsync(It.IsAny<IExecutionContext>(), It.IsAny<IEnumerable<Pipelines.JobStep>>(), It.IsAny<Guid>()))
+                              .ThrowsAsync(new InvalidOperationException("prepare-actions-boom"));
+                OptInVia("workflowEnv", "true");
+                var jobExtension = new JobExtension();
+                jobExtension.Initialize(hc);
+
+                await Assert.ThrowsAsync<InvalidOperationException>(() => jobExtension.InitializeJob(_jobEc, _message));
+
+                sampler.Verify(x => x.Start(), Times.Once);
+                sampler.Verify(x => x.StopAsync(), Times.Once);
+                Assert.DoesNotContain("Machine stats", StepNames());
+            }
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Worker")]
         public async Task MachineStats_KillSwitchBeatsOptIn()
         {
             using (TestHostContext hc = CreateTestContext())

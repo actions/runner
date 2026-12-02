@@ -151,7 +151,7 @@ namespace GitHub.Runner.Worker.MachineStats
         private readonly string _psiCpu;
         private readonly string _psiMem;
         private readonly string _psiIo;
-        private bool _psiAvailable;
+        private readonly bool _psiAvailable;
 
         public LinuxMachineCountersSource(string procRoot = "/proc")
         {
@@ -179,16 +179,6 @@ namespace GitHub.Runner.Worker.MachineStats
                     return false;
                 }
 
-                ulong? psiCpu = null, psiMem = null, psiIo = null;
-                if (_psiAvailable)
-                {
-                    _psiAvailable = TryReadPressure(_psiCpu, out psiCpu) && TryReadPressure(_psiMem, out psiMem) && TryReadPressure(_psiIo, out psiIo);
-                    if (!_psiAvailable)
-                    {
-                        psiCpu = psiMem = psiIo = null;
-                    }
-                }
-
                 counters = new MachineCounters
                 {
                     TimestampTicks = timestamp,
@@ -201,9 +191,9 @@ namespace GitHub.Runner.Worker.MachineStats
                     MemUsedBytes = memUsed,
                     SwapTotalBytes = swapTotal,
                     SwapUsedBytes = swapUsed,
-                    PsiCpuSomeUs = psiCpu,
-                    PsiMemSomeUs = psiMem,
-                    PsiIoSomeUs = psiIo,
+                    PsiCpuSomeUs = ReadPressure(_psiCpu),
+                    PsiMemSomeUs = ReadPressure(_psiMem),
+                    PsiIoSomeUs = ReadPressure(_psiIo),
                 };
                 return true;
             }
@@ -213,21 +203,20 @@ namespace GitHub.Runner.Worker.MachineStats
             }
         }
 
-        private bool TryReadPressure(string path, out ulong? totalUs)
+        private ulong? ReadPressure(string path)
         {
-            totalUs = null;
+            if (!_psiAvailable)
+            {
+                return null;
+            }
+
             try
             {
-                if (!LinuxProcParser.TryParsePressureSome(ReadHead(path), out ulong value))
-                {
-                    return false;
-                }
-                totalUs = value;
-                return true;
+                return LinuxProcParser.TryParsePressureSome(ReadHead(path), out ulong totalUs) ? totalUs : null;
             }
             catch (Exception)
             {
-                return false;
+                return null;
             }
         }
 
@@ -247,14 +236,13 @@ namespace GitHub.Runner.Worker.MachineStats
         private const uint HOST_VM_INFO64_COUNT = 38;
         private static readonly byte[] s_swapUsageName = "vm.swapusage\0"u8.ToArray();
         private static readonly nuint s_swapUsageSize = (nuint)Marshal.SizeOf<XswUsage>();
+        private static readonly uint s_host = mach_host_self();
 
-        private readonly uint _host;
         private readonly ulong _memTotal;
         private readonly ulong _pageSize;
 
         public MacMachineCountersSource()
         {
-            _host = mach_host_self();
             nuint len = sizeof(ulong);
             sysctlbyname("hw.memsize\0"u8.ToArray(), ref _memTotal, ref len, IntPtr.Zero, 0);
             int pageSize = 0;
@@ -283,14 +271,14 @@ namespace GitHub.Runner.Worker.MachineStats
                 var utc = DateTime.UtcNow;
                 var cpu = default(CpuLoadInfo);
                 uint count = HOST_CPU_LOAD_INFO_COUNT;
-                if (host_statistics(_host, HOST_CPU_LOAD_INFO, ref cpu, ref count) != 0)
+                if (host_statistics(s_host, HOST_CPU_LOAD_INFO, ref cpu, ref count) != 0)
                 {
                     return false;
                 }
 
                 var vm = default(VmStatistics64);
                 count = HOST_VM_INFO64_COUNT;
-                if (host_statistics64(_host, HOST_VM_INFO64, ref vm, ref count) != 0)
+                if (host_statistics64(s_host, HOST_VM_INFO64, ref vm, ref count) != 0)
                 {
                     return false;
                 }
@@ -383,7 +371,8 @@ namespace GitHub.Runner.Worker.MachineStats
             {
                 long timestamp = Stopwatch.GetTimestamp();
                 var utc = DateTime.UtcNow;
-                if (!GetSystemTimes(out long idle, out long kernelIncludingIdle, out long user))
+                if (!GetSystemTimes(out long idle, out long kernelIncludingIdle, out long user) ||
+                    !TryBusyTicks(idle, kernelIncludingIdle, user, out ulong busy))
                 {
                     return false;
                 }
@@ -398,10 +387,10 @@ namespace GitHub.Runner.Worker.MachineStats
                 {
                     TimestampTicks = timestamp,
                     UtcTime = utc,
-                    CpuBusy = (ulong)(kernelIncludingIdle + user - idle),
+                    CpuBusy = busy,
                     CpuIdle = (ulong)idle,
                     MemTotalBytes = mem.TotalPhys,
-                    MemUsedBytes = mem.TotalPhys - mem.AvailPhys,
+                    MemUsedBytes = mem.TotalPhys > mem.AvailPhys ? mem.TotalPhys - mem.AvailPhys : 0,
                 };
                 return true;
             }
@@ -409,6 +398,19 @@ namespace GitHub.Runner.Worker.MachineStats
             {
                 return false;
             }
+        }
+
+        internal static bool TryBusyTicks(long idle, long kernelIncludingIdle, long user, out ulong busy)
+        {
+            busy = 0;
+            long ticks = kernelIncludingIdle + user - idle;
+            if (idle < 0 || ticks < 0)
+            {
+                return false;
+            }
+
+            busy = (ulong)ticks;
+            return true;
         }
 
         [StructLayout(LayoutKind.Sequential)]

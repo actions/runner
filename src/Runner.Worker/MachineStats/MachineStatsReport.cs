@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Linq;
 using System.Text;
 using GitHub.Actions.RunService.WebApi;
+using GitHub.DistributedTask.Logging;
 
 namespace GitHub.Runner.Worker.MachineStats
 {
@@ -16,7 +17,7 @@ namespace GitHub.Runner.Worker.MachineStats
         private const string StepMarkers = "123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
         private const string AxisPad = "      ";
 
-        public static IReadOnlyList<string> Format(MachineStatsBuckets buckets, IEnumerable<StepResult> steps, bool inContainer, bool hasIoWait)
+        public static IReadOnlyList<string> Format(MachineStatsBuckets buckets, IEnumerable<StepResult> steps, ISecretMasker secretMasker, bool inContainer, bool hasIoWait)
         {
             var lines = new List<string>();
             if (buckets == null)
@@ -95,17 +96,18 @@ namespace GitHub.Runner.Worker.MachineStats
                 {
                     var step = timedSteps[i];
                     string marker = Marker(i)?.ToString() ?? string.Empty;
+                    string name = StepName(secretMasker.MaskSecrets(step.Name));
                     var window = buckets.Window(step.StartedAt.Value, step.CompletedAt.Value);
                     string duration = Duration(step.CompletedAt.Value - step.StartedAt.Value);
                     if (window.Count == 0)
                     {
-                        lines.Add(StepRow(marker, StepName(step.Name), duration, "-", "-", "-", hasIoWait ? "-" : null));
+                        lines.Add(StepRow(marker, name, duration, "-", "-", "-", hasIoWait ? "-" : null));
                         continue;
                     }
 
                     lines.Add(StepRow(
                         marker,
-                        StepName(step.Name),
+                        name,
                         duration,
                         Cpu(window.CpuBusyAvg, cpuCount),
                         Cpu(window.CpuBusyMax, cpuCount),

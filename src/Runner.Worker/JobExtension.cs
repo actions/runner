@@ -743,6 +743,19 @@ namespace GitHub.Runner.Worker
                         _dapDebugger = null;
                     }
 
+                    if (!initSucceeded && _machineStatsSampler != null)
+                    {
+                        try
+                        {
+                            await _machineStatsSampler.StopAsync();
+                        }
+                        catch (Exception ex)
+                        {
+                            Trace.Warning($"Machine stats cleanup during failed init: {ex.Message}");
+                        }
+                        _machineStatsSampler = null;
+                    }
+
                     context.Debug("Finishing: Set up job");
                     context.Complete();
                 }
@@ -1188,6 +1201,7 @@ namespace GitHub.Runner.Worker
                 var lines = MachineStatsReport.Format(
                     buckets,
                     jobContext.Global.StepsResult,
+                    HostContext.SecretMasker,
                     MachineStatsSampler.IsInContainer(),
                     hasIoWait: OperatingSystem.IsLinux());
                 if (lines.Count == 0)

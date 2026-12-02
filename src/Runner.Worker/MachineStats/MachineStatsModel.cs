@@ -58,12 +58,6 @@ namespace GitHub.Runner.Worker.MachineStats
 
             double seconds = (double)elapsedTicks / Stopwatch.Frequency;
             double elapsedUs = seconds * 1_000_000.0;
-            if (!TryStallPct(prev.PsiCpuSomeUs, cur.PsiCpuSomeUs, elapsedUs, out var psiCpu) ||
-                !TryStallPct(prev.PsiMemSomeUs, cur.PsiMemSomeUs, elapsedUs, out var psiMem) ||
-                !TryStallPct(prev.PsiIoSomeUs, cur.PsiIoSomeUs, elapsedUs, out var psiIo))
-            {
-                return false;
-            }
 
             sample = new MachineSample
             {
@@ -76,28 +70,21 @@ namespace GitHub.Runner.Worker.MachineStats
                 MemTotalBytes = cur.MemTotalBytes,
                 MemUsedBytes = cur.MemUsedBytes,
                 SwapUsedBytes = cur.SwapUsedBytes,
-                PsiCpuPct = psiCpu,
-                PsiMemPct = psiMem,
-                PsiIoPct = psiIo,
+                PsiCpuPct = StallPct(prev.PsiCpuSomeUs, cur.PsiCpuSomeUs, elapsedUs),
+                PsiMemPct = StallPct(prev.PsiMemSomeUs, cur.PsiMemSomeUs, elapsedUs),
+                PsiIoPct = StallPct(prev.PsiIoSomeUs, cur.PsiIoSomeUs, elapsedUs),
             };
             return true;
         }
 
-        private static bool TryStallPct(ulong? prev, ulong? cur, double elapsedUs, out double? pct)
+        private static double? StallPct(ulong? prev, ulong? cur, double elapsedUs)
         {
-            pct = null;
-            if (prev is not ulong p || cur is not ulong c)
+            if (prev is not ulong p || cur is not ulong c || c < p)
             {
-                return true;
+                return null;
             }
 
-            if (c < p)
-            {
-                return false;
-            }
-
-            pct = Math.Min(100.0, 100.0 * (c - p) / elapsedUs);
-            return true;
+            return Math.Min(100.0, 100.0 * (c - p) / elapsedUs);
         }
     }
 
