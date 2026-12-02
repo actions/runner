@@ -12,32 +12,35 @@ namespace GitHub.Runner.Worker.MachineStats
     {
         void Start();
 
-        // Null when sampling never started (no counters source for this OS).
+        // Null when sampling never started (no counters source for this OS) or did not stop in time.
         Task<MachineStatsBuckets> StopAsync();
     }
 
     public sealed class MachineStatsSampler : RunnerService, IMachineStatsSampler
     {
         internal const int MaxConsecutiveReadFailures = 5;
+        internal static readonly TimeSpan DefaultStopTimeout = TimeSpan.FromSeconds(5);
 
         private readonly TimeSpan _interval;
+        private readonly TimeSpan _stopTimeout;
         private MachineCountersSource _source;
         private MachineStatsBuckets _buckets;
         private MachineCounters _prev;
         private bool _hasPrev;
         private bool _failed;
         private CancellationTokenSource _cts;
-        private Task _loop;
+        private TaskCompletionSource _loopExited;
 
         public MachineStatsSampler()
             : this(null, TimeSpan.FromSeconds(1))
         {
         }
 
-        internal MachineStatsSampler(MachineCountersSource source, TimeSpan interval)
+        internal MachineStatsSampler(MachineCountersSource source, TimeSpan interval, TimeSpan? stopTimeout = null)
         {
             _source = source;
             _interval = interval;
+            _stopTimeout = stopTimeout ?? DefaultStopTimeout;
         }
 
         // The server flag is a kill switch in both directions. Without it, a job's own env decides,
@@ -56,7 +59,7 @@ namespace GitHub.Runner.Worker.MachineStats
 
         public void Start()
         {
-            if (_loop != null)
+            if (_loopExited != null)
             {
                 return;
             }
@@ -79,21 +82,35 @@ namespace GitHub.Runner.Worker.MachineStats
 
             _buckets = new MachineStatsBuckets();
             _cts = new CancellationTokenSource();
+            _loopExited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             Capture();
-            _loop = SampleLoopAsync(_cts.Token);
+
+            // Blocks in the kernel between reads. A thread pool timer costs far more CPU per
+            // wake, because idle pool workers spin before they sleep.
+            var token = _cts.Token;
+            var thread = new Thread(() => SampleLoop(token));
+            thread.IsBackground = true;
+            thread.Name = "MachineStatsSampler";
+            thread.Start();
         }
 
         public async Task<MachineStatsBuckets> StopAsync()
         {
-            if (_loop == null)
+            if (_loopExited == null)
             {
                 return null;
             }
 
             _cts.Cancel();
-            await _loop.ConfigureAwait(false);
+            var exited = _loopExited.Task;
+            if (await Task.WhenAny(exited, Task.Delay(_stopTimeout)).ConfigureAwait(false) != exited)
+            {
+                Trace.Info("Machine stats sampling did not stop in time.");
+                return null;
+            }
+
             _cts.Dispose();
-            _loop = null;
+            _loopExited = null;
 
             if (!_failed)
             {
@@ -102,13 +119,12 @@ namespace GitHub.Runner.Worker.MachineStats
             return _buckets;
         }
 
-        private async Task SampleLoopAsync(CancellationToken token)
+        private void SampleLoop(CancellationToken token)
         {
             try
             {
-                using var timer = new PeriodicTimer(_interval);
                 int failures = 0;
-                while (!_failed && await timer.WaitForNextTickAsync(token).ConfigureAwait(false))
+                while (!_failed && !token.WaitHandle.WaitOne(_interval))
                 {
                     failures = Capture() ? 0 : failures + 1;
                     if (failures >= MaxConsecutiveReadFailures)
@@ -118,13 +134,21 @@ namespace GitHub.Runner.Worker.MachineStats
                     }
                 }
             }
-            catch (OperationCanceledException)
-            {
-            }
             catch (Exception ex)
             {
                 _failed = true;
-                Trace.Info($"Machine stats sampling stopped: {ex.Message}");
+                try
+                {
+                    Trace.Info($"Machine stats sampling stopped: {ex.Message}");
+                }
+                catch
+                {
+                    // An exception that leaves a dedicated thread ends the worker process.
+                }
+            }
+            finally
+            {
+                _loopExited.TrySetResult();
             }
         }
 
