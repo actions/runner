@@ -7,8 +7,10 @@ using System.Threading.Tasks;
 using GitHub.DistributedTask.ObjectTemplating.Tokens;
 using GitHub.DistributedTask.Pipelines.ObjectTemplating;
 using GitHub.DistributedTask.WebApi;
+using GitHub.Runner.Sdk;
 using GitHub.Runner.Worker;
 using GitHub.Runner.Worker.Dap;
+using GitHub.Runner.Worker.MachineStats;
 using Moq;
 using Xunit;
 using Pipelines = GitHub.DistributedTask.Pipelines;
@@ -1105,6 +1107,153 @@ namespace GitHub.Runner.Common.Tests.Worker
             _jobEc = new Runner.Worker.ExecutionContext();
             _jobEc.Initialize(hc);
             _jobEc.InitializeJob(_message, _tokenSource.Token);
+        }
+
+        private Mock<IMachineStatsSampler> SetupMachineStatsSampler(TestHostContext hc, MachineStatsBuckets buckets)
+        {
+            var sampler = new Mock<IMachineStatsSampler>();
+            sampler.Setup(x => x.StopAsync()).ReturnsAsync(buckets);
+            hc.SetSingleton(sampler.Object);
+            _actionManager.Setup(x => x.PrepareActionsAsync(It.IsAny<IExecutionContext>(), It.IsAny<IEnumerable<Pipelines.JobStep>>(), It.IsAny<Guid>()))
+                          .Returns(Task.FromResult(new PrepareResult(new List<JobExtensionRunner>(), new Dictionary<Guid, IActionRunner>())));
+            return sampler;
+        }
+
+        private static MachineStatsBuckets OneSample()
+        {
+            var buckets = new MachineStatsBuckets();
+            buckets.Add(new MachineSample
+            {
+                StartUtc = DateTime.UtcNow.AddSeconds(-1),
+                EndUtc = DateTime.UtcNow,
+                CpuBusyPct = 42,
+                MemTotalBytes = 1024UL * 1024 * 1024,
+                MemUsedBytes = 512UL * 1024 * 1024,
+            });
+            return buckets;
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Worker")]
+        public async Task MachineStats_OffByDefault()
+        {
+            if (StringUtil.ConvertToBoolean(Environment.GetEnvironmentVariable(Constants.Variables.Actions.MachineStats)))
+            {
+                return;
+            }
+
+            using (TestHostContext hc = CreateTestContext())
+            {
+                var sampler = SetupMachineStatsSampler(hc, OneSample());
+                var jobExtension = new JobExtension();
+                jobExtension.Initialize(hc);
+
+                await jobExtension.InitializeJob(_jobEc, _message);
+                await jobExtension.FinalizeJob(_jobEc, _message, DateTime.UtcNow);
+
+                sampler.Verify(x => x.Start(), Times.Never);
+                sampler.Verify(x => x.StopAsync(), Times.Never);
+                _jobServerQueue.Verify(x => x.QueueWebConsoleLine(It.IsAny<Guid>(), It.Is<string>(m => m.Contains("Machine stats")), It.IsAny<long?>()), Times.Never);
+            }
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Worker")]
+        public async Task MachineStats_KillSwitchBeatsJobOptIn()
+        {
+            using (TestHostContext hc = CreateTestContext())
+            {
+                var sampler = SetupMachineStatsSampler(hc, OneSample());
+                _jobEc.Global.Variables.Set(Constants.Runner.Features.MachineStats, "false");
+                _jobEc.Global.EnvironmentVariables[Constants.Variables.Actions.MachineStats] = "true";
+                var jobExtension = new JobExtension();
+                jobExtension.Initialize(hc);
+
+                await jobExtension.InitializeJob(_jobEc, _message);
+                await jobExtension.FinalizeJob(_jobEc, _message, DateTime.UtcNow);
+
+                sampler.Verify(x => x.Start(), Times.Never);
+            }
+        }
+
+        [Theory]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Worker")]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task MachineStats_StartsInSetupAndReportsInCompleteJob(bool viaServerFlag)
+        {
+            using (TestHostContext hc = CreateTestContext())
+            {
+                var sampler = SetupMachineStatsSampler(hc, OneSample());
+                if (viaServerFlag)
+                {
+                    _jobEc.Global.Variables.Set(Constants.Runner.Features.MachineStats, "true");
+                }
+                else
+                {
+                    _jobEc.Global.EnvironmentVariables[Constants.Variables.Actions.MachineStats] = "true";
+                }
+                var jobExtension = new JobExtension();
+                jobExtension.Initialize(hc);
+
+                await jobExtension.InitializeJob(_jobEc, _message);
+                sampler.Verify(x => x.Start(), Times.Once);
+                sampler.Verify(x => x.StopAsync(), Times.Never);
+
+                await jobExtension.FinalizeJob(_jobEc, _message, DateTime.UtcNow);
+
+                sampler.Verify(x => x.StopAsync(), Times.Once);
+                _jobServerQueue.Verify(x => x.QueueWebConsoleLine(It.IsAny<Guid>(), It.Is<string>(m => m.Contains("Machine stats: CPU avg 42% peak 42%")), It.IsAny<long?>()), Times.Once);
+                _jobServerQueue.Verify(x => x.QueueWebConsoleLine(It.IsAny<Guid>(), It.Is<string>(m => m.Contains("##[group]Machine stats")), It.IsAny<long?>()), Times.Once);
+            }
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Worker")]
+        public async Task MachineStats_FailuresNeverReachTheJob()
+        {
+            using (TestHostContext hc = CreateTestContext())
+            {
+                var sampler = SetupMachineStatsSampler(hc, OneSample());
+                sampler.Setup(x => x.Start()).Throws(new InvalidOperationException("machine-stats-start-boom"));
+                _jobEc.Global.Variables.Set(Constants.Runner.Features.MachineStats, "true");
+                var jobExtension = new JobExtension();
+                jobExtension.Initialize(hc);
+
+                var steps = await jobExtension.InitializeJob(_jobEc, _message);
+                await jobExtension.FinalizeJob(_jobEc, _message, DateTime.UtcNow);
+
+                Assert.Equal(5, steps.Count);
+                Assert.Null(_jobEc.Result);
+                sampler.Verify(x => x.StopAsync(), Times.Never);
+                _jobServerQueue.Verify(x => x.QueueWebConsoleLine(It.IsAny<Guid>(), It.Is<string>(m => m.Contains("boom")), It.IsAny<long?>()), Times.Never);
+            }
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Worker")]
+        public async Task MachineStats_StopFailureStillCompletesTheJob()
+        {
+            using (TestHostContext hc = CreateTestContext())
+            {
+                var sampler = SetupMachineStatsSampler(hc, OneSample());
+                sampler.Setup(x => x.StopAsync()).ThrowsAsync(new InvalidOperationException("machine-stats-stop-boom"));
+                _jobEc.Global.Variables.Set(Constants.Runner.Features.MachineStats, "true");
+                var jobExtension = new JobExtension();
+                jobExtension.Initialize(hc);
+
+                await jobExtension.InitializeJob(_jobEc, _message);
+                await jobExtension.FinalizeJob(_jobEc, _message, DateTime.UtcNow);
+
+                sampler.Verify(x => x.StopAsync(), Times.Once);
+                Assert.Null(_jobEc.Result);
+                _jobServerQueue.Verify(x => x.QueueWebConsoleLine(It.IsAny<Guid>(), It.Is<string>(m => m.Contains("boom")), It.IsAny<long?>()), Times.Never);
+            }
         }
     }
 }

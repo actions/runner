@@ -18,6 +18,7 @@ using GitHub.Runner.Common;
 using GitHub.Runner.Common.Util;
 using GitHub.Runner.Sdk;
 using GitHub.Runner.Worker.Dap;
+using GitHub.Runner.Worker.MachineStats;
 using GitHub.Services.Common;
 using Newtonsoft.Json;
 using Pipelines = GitHub.DistributedTask.Pipelines;
@@ -56,6 +57,7 @@ namespace GitHub.Runner.Worker
         private CancellationTokenSource _brokerWebSocketProbeToken = new();
         private Task<BrokerWebSocketProbeResult> _brokerWebSocketProbeTask = null;
         private IDapDebugger _dapDebugger;
+        private IMachineStatsSampler _machineStatsSampler;
 
         // Download all required actions.
         // Make sure all condition inputs are valid.
@@ -608,6 +610,15 @@ namespace GitHub.Runner.Worker
                         _diskSpaceCheckTask = CheckDiskSpaceAsync(context, _diskSpaceCheckToken.Token);
                     }
 
+                    jobContext.Global.EnvironmentVariables.TryGetValue(Constants.Variables.Actions.MachineStats, out var machineStatsJobEnv);
+                    if (MachineStatsSampler.IsEnabled(
+                        jobContext.Global.Variables.GetBoolean(Constants.Runner.Features.MachineStats),
+                        machineStatsJobEnv,
+                        Environment.GetEnvironmentVariable(Constants.Variables.Actions.MachineStats)))
+                    {
+                        StartMachineStats();
+                    }
+
                     // Check server connectivity in background
                     ServiceEndpoint systemConnection = message.Resources.Endpoints.Single(x => string.Equals(x.Name, WellKnownServiceEndpointNames.SystemVssConnection, StringComparison.OrdinalIgnoreCase));
                     if (systemConnection.Data.TryGetValue("ConnectivityChecks", out var connectivityChecksPayload) &&
@@ -943,6 +954,11 @@ namespace GitHub.Runner.Worker
                         _diskSpaceCheckToken.Cancel();
                     }
 
+                    if (_machineStatsSampler != null)
+                    {
+                        await ReportMachineStatsAsync(context);
+                    }
+
                     // Collect server connectivity check result
                     if (_connectivityCheckTasks.Count > 0)
                     {
@@ -1147,6 +1163,48 @@ namespace GitHub.Runner.Worker
             }
 
             return result;
+        }
+
+        private void StartMachineStats()
+        {
+            try
+            {
+                var sampler = HostContext.GetService<IMachineStatsSampler>();
+                sampler.Start();
+                _machineStatsSampler = sampler;
+            }
+            catch (Exception ex)
+            {
+                Trace.Info("Failed to start machine stats sampling.");
+                Trace.Error(ex);
+            }
+        }
+
+        private async Task ReportMachineStatsAsync(IExecutionContext context)
+        {
+            try
+            {
+                var buckets = await _machineStatsSampler.StopAsync();
+                var lines = MachineStatsReport.Format(
+                    buckets,
+                    context.Global.StepsResult,
+                    Environment.ProcessorCount,
+                    MachineStatsSampler.IsInContainer(),
+                    hasIoWait: OperatingSystem.IsLinux());
+                foreach (var line in lines)
+                {
+                    context.Output(line);
+                }
+            }
+            catch (Exception ex)
+            {
+                Trace.Info("Failed to report machine stats.");
+                Trace.Error(ex);
+            }
+            finally
+            {
+                _machineStatsSampler = null;
+            }
         }
 
         private async Task CheckDiskSpaceAsync(IExecutionContext context, CancellationToken token)
