@@ -61,10 +61,9 @@ namespace GitHub.Runner.Common.Tests.Worker
         {
             var lines = MachineStatsReport.Format(TwoPhaseJob(), TwoSteps, cpuCount: 4, inContainer: false, hasIoWait: false);
 
-            Assert.Equal("Machine stats: CPU avg 50% peak 90% of 4 CPUs, memory peak 8.0 GB of 16.0 GB (50%), swap peak 0 B, 20 samples", lines[0]);
-            Assert.Equal("##[group]Machine stats", lines[1]);
-            Assert.Equal("##[endgroup]", lines[^1]);
-            Assert.Contains("Scope: host-wide (all processes on this machine)", lines);
+            Assert.Equal("CPU avg 50% peak 90% of 4 CPUs, memory peak 8.0 GB of 16.0 GB (50%), swap peak 0 B, 20 samples", lines[0]);
+            Assert.Equal("Scope: host-wide (all processes on this machine)", lines[1]);
+            Assert.DoesNotContain(lines, l => l.StartsWith("##["));
         }
 
         [Fact]
@@ -177,7 +176,7 @@ namespace GitHub.Runner.Common.Tests.Worker
         {
             var lines = MachineStatsReport.Format(TwoPhaseJob(), TwoSteps, cpuCount: 4, inContainer: true, hasIoWait: false);
 
-            Assert.StartsWith("Machine stats: CPU avg 50% peak 90%, memory peak", lines[0]);
+            Assert.StartsWith("CPU avg 50% peak 90%, memory peak", lines[0]);
             Assert.Contains("Scope: the runner is in a container; numbers are host-wide and may include other workloads", lines);
             Assert.DoesNotContain(lines, l => l.Contains("CPUs"));
         }
@@ -211,7 +210,7 @@ namespace GitHub.Runner.Common.Tests.Worker
             var lines = MachineStatsReport.Format(TwoPhaseJob(), steps, 4, false, false);
 
             Assert.DoesNotContain(lines, l => l.Contains("never ran"));
-            Assert.Single(lines, l => l.StartsWith("##[group]"));
+            Assert.DoesNotContain(lines, l => l.StartsWith("##["));
             string longName = Assert.Single(lines, l => l.Contains("##[group]xxx"));
             Assert.Contains("…", longName);
             Assert.Contains(lines, l => l.Contains("line one line two"));
@@ -222,9 +221,9 @@ namespace GitHub.Runner.Common.Tests.Worker
         [Fact]
         [Trait("Level", "L0")]
         [Trait("Category", "Worker")]
-        public void NoSamples_GivesOneLineAndNullBucketsGiveNothing()
+        public void NoSamplesOrNullBuckets_GiveNothing()
         {
-            Assert.Equal(new[] { "Machine stats: no samples collected" }, MachineStatsReport.Format(new MachineStatsBuckets(), null, 4, false, false));
+            Assert.Empty(MachineStatsReport.Format(new MachineStatsBuckets(), null, 4, false, false));
             Assert.Empty(MachineStatsReport.Format(null, TwoSteps, 4, false, false));
         }
 
@@ -242,83 +241,10 @@ namespace GitHub.Runner.Common.Tests.Worker
             Assert.DoesNotContain(lines, l => l.StartsWith("Steps") || l.Contains("Duration"));
         }
 
-        [Fact]
-        [Trait("Level", "L0")]
-        [Trait("Category", "Worker")]
-        public void Markdown_ShowsTheHeadlineChartsAndNotesFromTheLog()
-        {
-            var log = MachineStatsReport.Format(TwoPhaseJob(psiCpu: 12), TwoSteps, 4, false, true).ToList();
-            string summary = MachineStatsReport.FormatMarkdown(TwoPhaseJob(psiCpu: 12), TwoSteps, 4, false, true);
-            var md = summary.Split('\n').ToList();
-
-            Assert.Equal("### Machine stats", md[0]);
-            Assert.Equal("CPU avg 50% peak 90% of 4 CPUs, memory peak 8.0 GB of 16.0 GB (50%), swap peak 0 B, 20 samples", md[2]);
-            Assert.Equal("Scope: host-wide (all processes on this machine)", md[4]);
-
-            int open = md.IndexOf("```text");
-            int close = md.IndexOf("```", open + 1);
-            var fenced = md.GetRange(open + 1, close - open - 1);
-            int logCpu = log.IndexOf("CPU busy, % of 4 CPUs, peak 90%");
-            Assert.Equal("CPU busy, % of 4 CPUs, peak 90%", fenced[0]);
-            Assert.Contains("Memory used, % of 16.0 GB, peak 8.0 GB (50%)", fenced);
-            Assert.Equal(log.GetRange(logCpu, fenced.Count), fenced);
-            Assert.Equal(string.Empty, log[logCpu + fenced.Count]);
-
-            Assert.Equal(new[] { string.Empty, "CPU iowait avg 2% peak 4%, steal avg 0%", string.Empty }, md.GetRange(close + 1, 3));
-            Assert.Equal("Pressure (share of time some tasks stalled): cpu avg 12% peak 12%, memory avg 0% peak 0%, io avg 0% peak 0%", md[close + 4]);
-            Assert.DoesNotContain(md, l => l.StartsWith("##["));
-        }
-
-        [Fact]
-        [Trait("Level", "L0")]
-        [Trait("Category", "Worker")]
-        public void Markdown_StepTableEscapesStepNames()
-        {
-            var steps = new[]
-            {
-                Step(1, "Checkout", 0, 10),
-                Step(2, "Build | <img src=x> [x](http://e) *y*", 10, 20),
-                Step(3, "after the job", 100, 101),
-            };
-
-            var md = MachineStatsReport.FormatMarkdown(TwoPhaseJob(), steps, 4, false, true).Split('\n');
-
-            int header = Array.IndexOf(md, "| # | Step | Duration | CPU avg (of 4 CPUs) | CPU peak | Memory peak | IO wait avg |");
-            Assert.True(header > 0);
-            Assert.Equal(string.Empty, md[header - 1]);
-            Assert.Equal(new[]
-            {
-                "| --- | --- | ---: | ---: | ---: | ---: | ---: |",
-                "| 1 | Checkout | 10s | 10% (0.4 CPUs) | 10% (0.4 CPUs) | 2.0 GB | 4% |",
-                @"| 2 | Build \| \<img src\=x\> \[x\]\(http\:\/\/e\) \*y\* | 10s | 90% (3.6 CPUs) | 90% (3.6 CPUs) | 8.0 GB | 0% |",
-                "| 3 | after the job | 1s | - | - | - | - |",
-                string.Empty,
-            }, md[(header + 1)..]);
-        }
-
-        [Fact]
-        [Trait("Level", "L0")]
-        [Trait("Category", "Worker")]
-        public void Markdown_TableOnlyForTimedStepsAndIoWaitColumnOnlyWhenMeasured()
-        {
-            string noSteps = MachineStatsReport.FormatMarkdown(TwoPhaseJob(), null, 4, true, false);
-            string noIoWait = MachineStatsReport.FormatMarkdown(TwoPhaseJob(), TwoSteps, 4, true, false);
-
-            Assert.DoesNotContain("| # |", noSteps);
-            Assert.EndsWith("```\n", noSteps);
-            Assert.Contains("\n| # | Step | Duration | CPU avg | CPU peak | Memory peak |\n| --- | --- | ---: | ---: | ---: | ---: |\n", noIoWait);
-        }
-
-        [Fact]
-        [Trait("Level", "L0")]
-        [Trait("Category", "Worker")]
-        public void Markdown_NothingToReportGivesNoSummary()
-        {
-            Assert.Null(MachineStatsReport.FormatMarkdown(null, TwoSteps, 4, false, false));
-            Assert.Null(MachineStatsReport.FormatMarkdown(new MachineStatsBuckets(), TwoSteps, 4, false, false));
-        }
-
         [Theory]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Worker")]
+        [InlineData(0, "0s")]
         [InlineData(59, "59s")]
         [InlineData(72, "1m 12s")]
         [InlineData(3720, "1h 02m")]

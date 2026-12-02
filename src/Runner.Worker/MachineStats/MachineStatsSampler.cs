@@ -43,11 +43,16 @@ namespace GitHub.Runner.Worker.MachineStats
             _stopTimeout = stopTimeout ?? DefaultStopTimeout;
         }
 
-        // The server flag is a kill switch in both directions. Without it, a job's own env decides,
-        // so a job can opt out of a runner-wide opt-in.
-        public static bool IsEnabled(bool? serverFlag, string jobEnvValue, string processEnvValue)
+        // A server "false" is a kill switch. Otherwise the most specific setting wins: the workflow env,
+        // then the repository or organization variable, then the runner env. A server "true" is only the default.
+        public static bool IsEnabled(bool? serverFlag, string workflowEnvValue, string varsValue, string runnerEnvValue)
         {
-            return serverFlag ?? ParseBoolean(jobEnvValue) ?? ParseBoolean(processEnvValue) ?? false;
+            if (serverFlag == false)
+            {
+                return false;
+            }
+
+            return ParseBoolean(workflowEnvValue) ?? ParseBoolean(varsValue) ?? ParseBoolean(runnerEnvValue) ?? serverFlag ?? false;
         }
 
         public static bool IsInContainer()

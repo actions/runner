@@ -1,6 +1,5 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
@@ -1134,6 +1133,31 @@ namespace GitHub.Runner.Common.Tests.Worker
             return buckets;
         }
 
+        private void OptInVia(string source, string value)
+        {
+            switch (source)
+            {
+                case "server":
+                    _jobEc.Global.Variables.Set(Constants.Runner.Features.MachineStats, value);
+                    break;
+                case "workflowEnv":
+                    _jobEc.Global.EnvironmentVariables[Constants.Variables.Actions.MachineStats] = value;
+                    break;
+                case "repoVar":
+                    var vars = new Pipelines.ContextData.DictionaryContextData();
+                    vars[Constants.Variables.Actions.MachineStats] = new Pipelines.ContextData.StringContextData(value);
+                    _message.ContextData["vars"] = vars;
+                    break;
+                default:
+                    throw new ArgumentException(source);
+            }
+        }
+
+        private List<string> StepNames()
+        {
+            return _jobEc.Global.StepsResult.Select(s => s.Name).ToList();
+        }
+
         [Fact]
         [Trait("Level", "L0")]
         [Trait("Category", "Worker")]
@@ -1155,21 +1179,23 @@ namespace GitHub.Runner.Common.Tests.Worker
 
                 sampler.Verify(x => x.Start(), Times.Never);
                 sampler.Verify(x => x.StopAsync(), Times.Never);
-                _jobServerQueue.Verify(x => x.QueueWebConsoleLine(It.IsAny<Guid>(), It.Is<string>(m => m.Contains("Machine stats")), It.IsAny<long?>()), Times.Never);
-                _jobServerQueue.Verify(x => x.QueueFileUpload(It.IsAny<Guid>(), It.IsAny<Guid>(), ChecksAttachmentType.StepSummary, It.IsAny<string>(), It.IsAny<string>(), It.IsAny<bool>()), Times.Never);
+                Assert.DoesNotContain("Machine stats", StepNames());
+                Assert.Equal("Complete job", StepNames().Last());
             }
         }
 
-        [Fact]
+        [Theory]
         [Trait("Level", "L0")]
         [Trait("Category", "Worker")]
-        public async Task MachineStats_KillSwitchBeatsJobOptIn()
+        [InlineData("workflowEnv")]
+        [InlineData("repoVar")]
+        public async Task MachineStats_KillSwitchBeatsOptIn(string source)
         {
             using (TestHostContext hc = CreateTestContext())
             {
                 var sampler = SetupMachineStatsSampler(hc, OneSample());
-                _jobEc.Global.Variables.Set(Constants.Runner.Features.MachineStats, "false");
-                _jobEc.Global.EnvironmentVariables[Constants.Variables.Actions.MachineStats] = "true";
+                OptInVia("server", "false");
+                OptInVia(source, "true");
                 var jobExtension = new JobExtension();
                 jobExtension.Initialize(hc);
 
@@ -1177,27 +1203,45 @@ namespace GitHub.Runner.Common.Tests.Worker
                 await jobExtension.FinalizeJob(_jobEc, _message, DateTime.UtcNow);
 
                 sampler.Verify(x => x.Start(), Times.Never);
+                Assert.DoesNotContain("Machine stats", StepNames());
             }
         }
 
         [Theory]
         [Trait("Level", "L0")]
         [Trait("Category", "Worker")]
-        [InlineData(true)]
-        [InlineData(false)]
-        public async Task MachineStats_StartsInSetupAndReportsInCompleteJob(bool viaServerFlag)
+        [InlineData("workflowEnv")]
+        [InlineData("repoVar")]
+        public async Task MachineStats_OptOutBeatsServerDefault(string source)
         {
             using (TestHostContext hc = CreateTestContext())
             {
                 var sampler = SetupMachineStatsSampler(hc, OneSample());
-                if (viaServerFlag)
-                {
-                    _jobEc.Global.Variables.Set(Constants.Runner.Features.MachineStats, "true");
-                }
-                else
-                {
-                    _jobEc.Global.EnvironmentVariables[Constants.Variables.Actions.MachineStats] = "true";
-                }
+                OptInVia("server", "true");
+                OptInVia(source, "false");
+                var jobExtension = new JobExtension();
+                jobExtension.Initialize(hc);
+
+                await jobExtension.InitializeJob(_jobEc, _message);
+                await jobExtension.FinalizeJob(_jobEc, _message, DateTime.UtcNow);
+
+                sampler.Verify(x => x.Start(), Times.Never);
+                Assert.DoesNotContain("Machine stats", StepNames());
+            }
+        }
+
+        [Theory]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Worker")]
+        [InlineData("server")]
+        [InlineData("workflowEnv")]
+        [InlineData("repoVar")]
+        public async Task MachineStats_ReportsInOneStepBeforeCompleteJob(string source)
+        {
+            using (TestHostContext hc = CreateTestContext())
+            {
+                var sampler = SetupMachineStatsSampler(hc, OneSample());
+                OptInVia(source, "true");
                 var jobExtension = new JobExtension();
                 jobExtension.Initialize(hc);
 
@@ -1208,51 +1252,37 @@ namespace GitHub.Runner.Common.Tests.Worker
                 await jobExtension.FinalizeJob(_jobEc, _message, DateTime.UtcNow);
 
                 sampler.Verify(x => x.StopAsync(), Times.Once);
-                _jobServerQueue.Verify(x => x.QueueWebConsoleLine(It.IsAny<Guid>(), It.Is<string>(m => m.Contains("Machine stats: CPU avg 42% peak 42%")), It.IsAny<long?>()), Times.Once);
-                _jobServerQueue.Verify(x => x.QueueWebConsoleLine(It.IsAny<Guid>(), It.Is<string>(m => m.Contains("##[group]Machine stats")), It.IsAny<long?>()), Times.Once);
-                _jobServerQueue.Verify(x => x.QueueFileUpload(
-                    It.IsAny<Guid>(),
-                    It.IsAny<Guid>(),
-                    ChecksAttachmentType.StepSummary,
-                    It.IsAny<string>(),
-                    It.Is<string>(p => File.ReadAllText(p).StartsWith("### Machine stats\n\nCPU avg 42% peak 42%")),
-                    It.IsAny<bool>()), Times.Once);
+                Assert.Equal(new[] { "Machine stats", "Complete job" }, StepNames().TakeLast(2));
+                Assert.Single(StepNames(), n => n == "Machine stats");
+                var statsStep = _jobEc.Global.StepsResult.Single(s => s.Name == "Machine stats");
+                var completeStep = _jobEc.Global.StepsResult.Single(s => s.Name == "Complete job");
+                Assert.True(statsStep.Number < completeStep.Number);
+                Assert.Equal("machine_stats", statsStep.ActionName);
+                Assert.Equal(TaskResult.Succeeded, statsStep.Conclusion);
+                _jobServerQueue.Verify(x => x.QueueWebConsoleLine(statsStep.ExternalID, It.Is<string>(m => m.StartsWith("CPU avg 42% peak 42%")), It.IsAny<long?>()), Times.Once);
+                _jobServerQueue.Verify(x => x.QueueWebConsoleLine(completeStep.ExternalID, It.Is<string>(m => m.Contains("CPU avg")), It.IsAny<long?>()), Times.Never);
+                Assert.Null(_jobEc.Result);
             }
         }
 
         [Fact]
         [Trait("Level", "L0")]
         [Trait("Category", "Worker")]
-        public async Task MachineStats_SummaryIsMasked()
+        public async Task MachineStats_NoSamplesMeansNoStep()
         {
             using (TestHostContext hc = CreateTestContext())
             {
-                SetupMachineStatsSampler(hc, OneSample());
-                _jobEc.Global.Variables.Set(Constants.Runner.Features.MachineStats, "true");
-                hc.SecretMasker.AddValue("42% peak 42%");
-                hc.SecretMasker.AddValue("p@ss.w0rd!");
+                var sampler = SetupMachineStatsSampler(hc, new MachineStatsBuckets());
+                OptInVia("workflowEnv", "true");
                 var jobExtension = new JobExtension();
                 jobExtension.Initialize(hc);
 
                 await jobExtension.InitializeJob(_jobEc, _message);
-                _jobEc.Global.StepsResult.Add(new GitHub.Actions.RunService.WebApi.StepResult
-                {
-                    Name = "Deploy with p@ss.w0rd!",
-                    StartedAt = DateTime.UtcNow.AddSeconds(-1),
-                    CompletedAt = DateTime.UtcNow,
-                });
                 await jobExtension.FinalizeJob(_jobEc, _message, DateTime.UtcNow);
 
-                _jobServerQueue.Verify(x => x.QueueFileUpload(
-                    It.IsAny<Guid>(),
-                    It.IsAny<Guid>(),
-                    ChecksAttachmentType.StepSummary,
-                    It.IsAny<string>(),
-                    It.Is<string>(p => File.ReadAllText(p).Contains("CPU avg ***")
-                        && !File.ReadAllText(p).Contains("42% peak 42%")
-                        && File.ReadAllText(p).Contains("Deploy with \\*\\*\\*")
-                        && !File.ReadAllText(p).Contains("w0rd")),
-                    It.IsAny<bool>()), Times.Once);
+                sampler.Verify(x => x.StopAsync(), Times.Once);
+                Assert.DoesNotContain("Machine stats", StepNames());
+                Assert.Equal("Complete job", StepNames().Last());
             }
         }
 
@@ -1265,7 +1295,7 @@ namespace GitHub.Runner.Common.Tests.Worker
             {
                 var sampler = SetupMachineStatsSampler(hc, OneSample());
                 sampler.Setup(x => x.Start()).Throws(new InvalidOperationException("machine-stats-start-boom"));
-                _jobEc.Global.Variables.Set(Constants.Runner.Features.MachineStats, "true");
+                OptInVia("server", "true");
                 var jobExtension = new JobExtension();
                 jobExtension.Initialize(hc);
 
@@ -1275,6 +1305,7 @@ namespace GitHub.Runner.Common.Tests.Worker
                 Assert.Equal(5, steps.Count);
                 Assert.Null(_jobEc.Result);
                 sampler.Verify(x => x.StopAsync(), Times.Never);
+                Assert.DoesNotContain("Machine stats", StepNames());
                 _jobServerQueue.Verify(x => x.QueueWebConsoleLine(It.IsAny<Guid>(), It.Is<string>(m => m.Contains("boom")), It.IsAny<long?>()), Times.Never);
             }
         }
@@ -1288,7 +1319,7 @@ namespace GitHub.Runner.Common.Tests.Worker
             {
                 var sampler = SetupMachineStatsSampler(hc, OneSample());
                 sampler.Setup(x => x.StopAsync()).ThrowsAsync(new InvalidOperationException("machine-stats-stop-boom"));
-                _jobEc.Global.Variables.Set(Constants.Runner.Features.MachineStats, "true");
+                OptInVia("server", "true");
                 var jobExtension = new JobExtension();
                 jobExtension.Initialize(hc);
 
@@ -1297,6 +1328,8 @@ namespace GitHub.Runner.Common.Tests.Worker
 
                 sampler.Verify(x => x.StopAsync(), Times.Once);
                 Assert.Null(_jobEc.Result);
+                Assert.DoesNotContain("Machine stats", StepNames());
+                Assert.Equal("Complete job", StepNames().Last());
                 _jobServerQueue.Verify(x => x.QueueWebConsoleLine(It.IsAny<Guid>(), It.Is<string>(m => m.Contains("boom")), It.IsAny<long?>()), Times.Never);
             }
         }

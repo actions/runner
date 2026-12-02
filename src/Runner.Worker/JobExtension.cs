@@ -610,10 +610,11 @@ namespace GitHub.Runner.Worker
                         _diskSpaceCheckTask = CheckDiskSpaceAsync(context, _diskSpaceCheckToken.Token);
                     }
 
-                    jobContext.Global.EnvironmentVariables.TryGetValue(Constants.Variables.Actions.MachineStats, out var machineStatsJobEnv);
+                    jobContext.Global.EnvironmentVariables.TryGetValue(Constants.Variables.Actions.MachineStats, out var machineStatsWorkflowEnv);
                     if (MachineStatsSampler.IsEnabled(
                         jobContext.Global.Variables.GetBoolean(Constants.Runner.Features.MachineStats),
-                        machineStatsJobEnv,
+                        machineStatsWorkflowEnv,
+                        GetVar(message, Constants.Variables.Actions.MachineStats),
                         Environment.GetEnvironmentVariable(Constants.Variables.Actions.MachineStats)))
                     {
                         StartMachineStats();
@@ -780,6 +781,11 @@ namespace GitHub.Runner.Worker
         {
             Trace.Entering();
             ArgUtil.NotNull(jobContext, nameof(jobContext));
+
+            if (_machineStatsSampler != null)
+            {
+                await ReportMachineStatsAsync(jobContext);
+            }
 
             // create a new timeline record node for 'Finalize job'
             IExecutionContext context = jobContext.CreateChild(Guid.NewGuid(), "Complete job", $"{nameof(JobExtension)}_Final", null, null, ActionRunStage.Post);
@@ -952,11 +958,6 @@ namespace GitHub.Runner.Worker
                     if (_diskSpaceCheckTask != null)
                     {
                         _diskSpaceCheckToken.Cancel();
-                    }
-
-                    if (_machineStatsSampler != null)
-                    {
-                        await ReportMachineStatsAsync(context);
                     }
 
                     // Collect server connectivity check result
@@ -1180,29 +1181,50 @@ namespace GitHub.Runner.Worker
             }
         }
 
-        private async Task ReportMachineStatsAsync(IExecutionContext context)
+        private static string GetVar(Pipelines.AgentJobRequestMessage message, string name)
+        {
+            if (message?.ContextData != null &&
+                message.ContextData.TryGetValue(PipelineTemplateConstants.Vars, out var vars) &&
+                vars is DictionaryContextData varsData &&
+                varsData.TryGetValue(name, out var value) &&
+                value is StringContextData)
+            {
+                return value.ToString();
+            }
+
+            return null;
+        }
+
+        private async Task ReportMachineStatsAsync(IExecutionContext jobContext)
         {
             try
             {
                 var buckets = await _machineStatsSampler.StopAsync();
-                var steps = context.Global.StepsResult;
-                int cpuCount = Environment.ProcessorCount;
-                bool inContainer = MachineStatsSampler.IsInContainer();
-                bool hasIoWait = OperatingSystem.IsLinux();
-                foreach (var line in MachineStatsReport.Format(buckets, steps, cpuCount, inContainer, hasIoWait))
+                var lines = MachineStatsReport.Format(
+                    buckets,
+                    jobContext.Global.StepsResult,
+                    Environment.ProcessorCount,
+                    MachineStatsSampler.IsInContainer(),
+                    hasIoWait: OperatingSystem.IsLinux());
+                if (lines.Count == 0)
                 {
-                    context.Output(line);
+                    return;
                 }
 
-                // Queued directly rather than through ProcessCommand, which reports failures to the job.
-                var summary = MachineStatsReport.FormatMarkdown(buckets, steps, cpuCount, inContainer, hasIoWait, HostContext.SecretMasker.MaskSecrets);
-                if (summary != null)
+                var context = jobContext.CreateChild(Guid.NewGuid(), "Machine stats", $"{nameof(JobExtension)}_MachineStats", null, null, ActionRunStage.Post);
+                context.StepTelemetry.Type = "runner";
+                context.StepTelemetry.Action = "machine_stats";
+                context.Start();
+                try
                 {
-                    var tempDirectory = HostContext.GetDirectory(WellKnownDirectory.Temp);
-                    Directory.CreateDirectory(tempDirectory);
-                    var summaryPath = Path.Combine(tempDirectory, $"machine_stats_summary_{context.Id:N}.md");
-                    File.WriteAllText(summaryPath, string.Join('\n', summary.Split('\n').Select(HostContext.SecretMasker.MaskSecrets)));
-                    CreateStepSummaryCommand.QueueSummaryAttachment(context, summaryPath);
+                    foreach (var line in lines)
+                    {
+                        context.Output(line);
+                    }
+                }
+                finally
+                {
+                    context.Complete();
                 }
             }
             catch (Exception ex)
