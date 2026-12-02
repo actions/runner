@@ -15,6 +15,12 @@ namespace GitHub.Runner.Worker.MachineStats
         private const string StepMarkers = "123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
         private const string AxisPad = "      ";
 
+        private sealed record StepRow(string Marker, string Name, string Duration, string CpuAvg, string CpuPeak, string MemPeak, string IoWait);
+
+        private sealed record StepTable(StepRow Header, IReadOnlyList<StepRow> Rows);
+
+        private sealed record Report(string Headline, string Scope, IReadOnlyList<string> Charts, IReadOnlyList<string> Notes, StepTable Steps);
+
         public static IReadOnlyList<string> Format(MachineStatsBuckets buckets, IEnumerable<StepResult> steps, int cpuCount, bool inContainer, bool hasIoWait)
         {
             var lines = new List<string>();
@@ -23,15 +29,80 @@ namespace GitHub.Runner.Worker.MachineStats
                 return lines;
             }
 
-            var total = buckets.Total();
-            if (total.Count == 0)
+            var report = Build(buckets, steps, cpuCount, inContainer, hasIoWait);
+            if (report == null)
             {
                 lines.Add("Machine stats: no samples collected");
                 return lines;
             }
 
+            lines.Add("Machine stats: " + report.Headline);
+            lines.Add("##[group]Machine stats");
+            lines.Add(report.Scope);
+            lines.Add(string.Empty);
+            lines.AddRange(report.Charts);
+            lines.Add(string.Empty);
+            lines.AddRange(report.Notes);
+            if (report.Steps != null)
+            {
+                lines.Add(LogRow(report.Steps.Header));
+                lines.AddRange(report.Steps.Rows.Select(LogRow));
+            }
+            lines.Add("##[endgroup]");
+            return lines;
+        }
+
+        // maskSecrets runs on each step name before Markdown escaping, because escaping a secret hides it from the masker.
+        public static string FormatMarkdown(MachineStatsBuckets buckets, IEnumerable<StepResult> steps, int cpuCount, bool inContainer, bool hasIoWait, Func<string, string> maskSecrets = null)
+        {
+            var report = Build(buckets, steps, cpuCount, inContainer, hasIoWait);
+            if (report == null)
+            {
+                return null;
+            }
+
+            var md = new StringBuilder("### Machine stats\n\n")
+                .Append(report.Headline).Append("\n\n")
+                .Append(report.Scope).Append("\n\n")
+                .Append("```text\n");
+            foreach (var line in report.Charts)
+            {
+                md.Append(line).Append('\n');
+            }
+            md.Append("```\n");
+            foreach (var note in report.Notes)
+            {
+                md.Append('\n').Append(note).Append('\n');
+            }
+            if (report.Steps != null)
+            {
+                var header = MarkdownCells(report.Steps.Header);
+                md.Append('\n').Append(MarkdownRow(header)).Append('\n')
+                  .Append(MarkdownRow(header.Select((_, i) => i < 2 ? "---" : "---:"))).Append('\n');
+                foreach (var row in report.Steps.Rows)
+                {
+                    md.Append(MarkdownRow(MarkdownCells(maskSecrets == null ? row : row with { Name = maskSecrets(row.Name) }))).Append('\n');
+                }
+            }
+            return md.ToString();
+        }
+
+        // Null when there is nothing to report: no sampler output, or no samples in it.
+        private static Report Build(MachineStatsBuckets buckets, IEnumerable<StepResult> steps, int cpuCount, bool inContainer, bool hasIoWait)
+        {
+            if (buckets == null)
+            {
+                return null;
+            }
+
+            var total = buckets.Total();
+            if (total.Count == 0)
+            {
+                return null;
+            }
+
             bool showCores = !inContainer && cpuCount > 0;
-            var headline = new StringBuilder("Machine stats: CPU avg ")
+            var headline = new StringBuilder("CPU avg ")
                 .Append(Pct(total.CpuBusyAvg)).Append(" peak ").Append(Pct(total.CpuBusyMax));
             if (showCores)
             {
@@ -45,12 +116,10 @@ namespace GitHub.Runner.Worker.MachineStats
                 headline.Append(", swap peak ").Append(Bytes(total.SwapUsedMax));
             }
             headline.Append(Invariant($", {total.Count} samples"));
-            lines.Add(headline.ToString());
 
-            lines.Add("##[group]Machine stats");
-            lines.Add(inContainer
+            string scope = inContainer
                 ? "Scope: the runner is in a container; numbers are host-wide and may include other workloads"
-                : "Scope: host-wide (all processes on this machine)");
+                : "Scope: host-wide (all processes on this machine)";
 
             var timedSteps = (steps ?? Enumerable.Empty<StepResult>())
                 .Where(s => s?.StartedAt != null && s.CompletedAt != null)
@@ -60,58 +129,51 @@ namespace GitHub.Runner.Worker.MachineStats
             var columns = buckets.Columns(ChartColumns);
             var footer = TimeAxis(total.FirstUtc, total.LastUtc, timedSteps);
 
-            lines.Add(string.Empty);
-            lines.Add((showCores ? Invariant($"CPU busy, % of {cpuCount} CPUs") : "CPU busy, %") + ", peak " + Pct(total.CpuBusyMax));
-            lines.AddRange(Chart(columns, c => c.CpuBusyMax));
-            lines.AddRange(footer);
-
-            lines.Add(string.Empty);
-            lines.Add("Memory used, % of " + Bytes(total.MemTotalBytes) + ", peak " + Bytes(total.MemUsedMax)
+            var charts = new List<string>();
+            charts.Add((showCores ? Invariant($"CPU busy, % of {cpuCount} CPUs") : "CPU busy, %") + ", peak " + Pct(total.CpuBusyMax));
+            charts.AddRange(Chart(columns, c => c.CpuBusyMax));
+            charts.AddRange(footer);
+            charts.Add(string.Empty);
+            charts.Add("Memory used, % of " + Bytes(total.MemTotalBytes) + ", peak " + Bytes(total.MemUsedMax)
                 + " (" + Pct(Ratio(total.MemUsedMax, total.MemTotalBytes)) + ")");
-            lines.AddRange(Chart(columns, c => Ratio(c.MemUsedMax, c.MemTotalBytes)));
-            lines.AddRange(footer);
-            lines.Add(string.Empty);
+            charts.AddRange(Chart(columns, c => Ratio(c.MemUsedMax, c.MemTotalBytes)));
+            charts.AddRange(footer);
 
+            var notes = new List<string>();
             if (hasIoWait)
             {
-                lines.Add($"CPU iowait avg {Pct(total.CpuIoWaitAvg)} peak {Pct(total.CpuIoWaitMax)}, steal avg {Pct(total.CpuStealAvg)}");
+                notes.Add($"CPU iowait avg {Pct(total.CpuIoWaitAvg)} peak {Pct(total.CpuIoWaitMax)}, steal avg {Pct(total.CpuStealAvg)}");
             }
 
             if (total.PsiCount > 0)
             {
-                lines.Add($"Pressure (share of time some tasks stalled): cpu avg {Pct(total.PsiCpuAvg)} peak {Pct(total.PsiCpuMax)}, " +
+                notes.Add($"Pressure (share of time some tasks stalled): cpu avg {Pct(total.PsiCpuAvg)} peak {Pct(total.PsiCpuMax)}, " +
                           $"memory avg {Pct(total.PsiMemAvg)} peak {Pct(total.PsiMemMax)}, io avg {Pct(total.PsiIoAvg)} peak {Pct(total.PsiIoMax)}");
             }
 
+            StepTable table = null;
             if (timedSteps.Count > 0)
             {
+                int cores = showCores ? cpuCount : 0;
                 string coresNote = showCores ? Invariant($" (of {cpuCount} CPUs)") : string.Empty;
-                lines.Add(StepRow("#", "Step", "Duration", "CPU avg" + coresNote, "CPU peak", "Memory peak", hasIoWait ? "IO wait avg" : null));
+                var rows = new List<StepRow>(timedSteps.Count);
                 for (int i = 0; i < timedSteps.Count; i++)
                 {
                     var step = timedSteps[i];
                     string marker = Marker(i)?.ToString() ?? string.Empty;
-                    var window = buckets.Window(step.StartedAt.Value, step.CompletedAt.Value);
+                    string name = StepName(step.Name);
                     string duration = Duration(step.CompletedAt.Value - step.StartedAt.Value);
-                    if (window.Count == 0)
-                    {
-                        lines.Add(StepRow(marker, StepName(step.Name), duration, "-", "-", "-", hasIoWait ? "-" : null));
-                        continue;
-                    }
-
-                    lines.Add(StepRow(
-                        marker,
-                        StepName(step.Name),
-                        duration,
-                        Cpu(window.CpuBusyAvg, showCores ? cpuCount : 0),
-                        Cpu(window.CpuBusyMax, showCores ? cpuCount : 0),
-                        Bytes(window.MemUsedMax),
-                        hasIoWait ? Pct(window.CpuIoWaitAvg) : null));
+                    var window = buckets.Window(step.StartedAt.Value, step.CompletedAt.Value);
+                    rows.Add(window.Count == 0
+                        ? new StepRow(marker, name, duration, "-", "-", "-", hasIoWait ? "-" : null)
+                        : new StepRow(marker, name, duration, Cpu(window.CpuBusyAvg, cores), Cpu(window.CpuBusyMax, cores), Bytes(window.MemUsedMax),
+                            hasIoWait ? Pct(window.CpuIoWaitAvg) : null));
                 }
+                var header = new StepRow("#", "Step", "Duration", "CPU avg" + coresNote, "CPU peak", "Memory peak", hasIoWait ? "IO wait avg" : null);
+                table = new StepTable(header, rows);
             }
 
-            lines.Add("##[endgroup]");
-            return lines;
+            return new Report(headline.ToString(), scope, charts, notes, table);
         }
 
         // A bar chart on a fixed 0-100% scale. Each row holds eight levels, so the chart resolves
@@ -239,15 +301,43 @@ namespace GitHub.Runner.Worker.MachineStats
                     sb[i] = ' ';
                 }
             }
-            string clean = sb.ToString().Trim();
-            return clean.Length <= StepNameWidth ? clean : clean.Substring(0, StepNameWidth - 1) + "…";
+            return sb.ToString().Trim();
         }
 
         // Rows are indented so a step name can never start a line with a log command such as ##[group].
-        private static string StepRow(string marker, string name, string duration, string cpuAvg, string cpuPeak, string memPeak, string ioWait)
+        private static string LogRow(StepRow row)
         {
-            string row = Invariant($"  {marker,-2} {name,-StepNameWidth}  {duration,-8}  {cpuAvg,-22}  {cpuPeak,-17}  {memPeak,-11}");
-            return (ioWait == null ? row : row + "  " + ioWait).TrimEnd();
+            string name = row.Name.Length <= StepNameWidth ? row.Name : row.Name.Substring(0, StepNameWidth - 1) + "…";
+            string line = Invariant($"  {row.Marker,-2} {name,-StepNameWidth}  {row.Duration,-8}  {row.CpuAvg,-22}  {row.CpuPeak,-17}  {row.MemPeak,-11}");
+            return (row.IoWait == null ? line : line + "  " + row.IoWait).TrimEnd();
+        }
+
+        private static List<string> MarkdownCells(StepRow row)
+        {
+            var cells = new List<string> { row.Marker, EscapeMarkdown(row.Name), row.Duration, row.CpuAvg, row.CpuPeak, row.MemPeak };
+            if (row.IoWait != null)
+            {
+                cells.Add(row.IoWait);
+            }
+            return cells;
+        }
+
+        private static string MarkdownRow(IEnumerable<string> cells) => "| " + string.Join(" | ", cells) + " |";
+
+        // Step names can come from expressions. Escaping every ASCII punctuation character keeps a name
+        // from breaking the table or rendering as HTML, a link, a mention, or emphasis.
+        private static string EscapeMarkdown(string text)
+        {
+            var sb = new StringBuilder(text.Length);
+            foreach (char c in text)
+            {
+                if (c < 128 && (char.IsPunctuation(c) || char.IsSymbol(c)))
+                {
+                    sb.Append('\\');
+                }
+                sb.Append(c);
+            }
+            return sb.ToString();
         }
 
         private static string Cpu(double pct, int cpuCount)

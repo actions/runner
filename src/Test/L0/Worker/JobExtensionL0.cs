@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
@@ -1155,6 +1156,7 @@ namespace GitHub.Runner.Common.Tests.Worker
                 sampler.Verify(x => x.Start(), Times.Never);
                 sampler.Verify(x => x.StopAsync(), Times.Never);
                 _jobServerQueue.Verify(x => x.QueueWebConsoleLine(It.IsAny<Guid>(), It.Is<string>(m => m.Contains("Machine stats")), It.IsAny<long?>()), Times.Never);
+                _jobServerQueue.Verify(x => x.QueueFileUpload(It.IsAny<Guid>(), It.IsAny<Guid>(), ChecksAttachmentType.StepSummary, It.IsAny<string>(), It.IsAny<string>(), It.IsAny<bool>()), Times.Never);
             }
         }
 
@@ -1208,6 +1210,49 @@ namespace GitHub.Runner.Common.Tests.Worker
                 sampler.Verify(x => x.StopAsync(), Times.Once);
                 _jobServerQueue.Verify(x => x.QueueWebConsoleLine(It.IsAny<Guid>(), It.Is<string>(m => m.Contains("Machine stats: CPU avg 42% peak 42%")), It.IsAny<long?>()), Times.Once);
                 _jobServerQueue.Verify(x => x.QueueWebConsoleLine(It.IsAny<Guid>(), It.Is<string>(m => m.Contains("##[group]Machine stats")), It.IsAny<long?>()), Times.Once);
+                _jobServerQueue.Verify(x => x.QueueFileUpload(
+                    It.IsAny<Guid>(),
+                    It.IsAny<Guid>(),
+                    ChecksAttachmentType.StepSummary,
+                    It.IsAny<string>(),
+                    It.Is<string>(p => File.ReadAllText(p).StartsWith("### Machine stats\n\nCPU avg 42% peak 42%")),
+                    It.IsAny<bool>()), Times.Once);
+            }
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Worker")]
+        public async Task MachineStats_SummaryIsMasked()
+        {
+            using (TestHostContext hc = CreateTestContext())
+            {
+                SetupMachineStatsSampler(hc, OneSample());
+                _jobEc.Global.Variables.Set(Constants.Runner.Features.MachineStats, "true");
+                hc.SecretMasker.AddValue("42% peak 42%");
+                hc.SecretMasker.AddValue("p@ss.w0rd!");
+                var jobExtension = new JobExtension();
+                jobExtension.Initialize(hc);
+
+                await jobExtension.InitializeJob(_jobEc, _message);
+                _jobEc.Global.StepsResult.Add(new GitHub.Actions.RunService.WebApi.StepResult
+                {
+                    Name = "Deploy with p@ss.w0rd!",
+                    StartedAt = DateTime.UtcNow.AddSeconds(-1),
+                    CompletedAt = DateTime.UtcNow,
+                });
+                await jobExtension.FinalizeJob(_jobEc, _message, DateTime.UtcNow);
+
+                _jobServerQueue.Verify(x => x.QueueFileUpload(
+                    It.IsAny<Guid>(),
+                    It.IsAny<Guid>(),
+                    ChecksAttachmentType.StepSummary,
+                    It.IsAny<string>(),
+                    It.Is<string>(p => File.ReadAllText(p).Contains("CPU avg ***")
+                        && !File.ReadAllText(p).Contains("42% peak 42%")
+                        && File.ReadAllText(p).Contains("Deploy with \\*\\*\\*")
+                        && !File.ReadAllText(p).Contains("w0rd")),
+                    It.IsAny<bool>()), Times.Once);
             }
         }
 

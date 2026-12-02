@@ -1185,15 +1185,24 @@ namespace GitHub.Runner.Worker
             try
             {
                 var buckets = await _machineStatsSampler.StopAsync();
-                var lines = MachineStatsReport.Format(
-                    buckets,
-                    context.Global.StepsResult,
-                    Environment.ProcessorCount,
-                    MachineStatsSampler.IsInContainer(),
-                    hasIoWait: OperatingSystem.IsLinux());
-                foreach (var line in lines)
+                var steps = context.Global.StepsResult;
+                int cpuCount = Environment.ProcessorCount;
+                bool inContainer = MachineStatsSampler.IsInContainer();
+                bool hasIoWait = OperatingSystem.IsLinux();
+                foreach (var line in MachineStatsReport.Format(buckets, steps, cpuCount, inContainer, hasIoWait))
                 {
                     context.Output(line);
+                }
+
+                // Queued directly rather than through ProcessCommand, which reports failures to the job.
+                var summary = MachineStatsReport.FormatMarkdown(buckets, steps, cpuCount, inContainer, hasIoWait, HostContext.SecretMasker.MaskSecrets);
+                if (summary != null)
+                {
+                    var tempDirectory = HostContext.GetDirectory(WellKnownDirectory.Temp);
+                    Directory.CreateDirectory(tempDirectory);
+                    var summaryPath = Path.Combine(tempDirectory, $"machine_stats_summary_{context.Id:N}.md");
+                    File.WriteAllText(summaryPath, string.Join('\n', summary.Split('\n').Select(HostContext.SecretMasker.MaskSecrets)));
+                    CreateStepSummaryCommand.QueueSummaryAttachment(context, summaryPath);
                 }
             }
             catch (Exception ex)
