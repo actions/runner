@@ -73,6 +73,28 @@ namespace GitHub.Runner.Common.Tests.Worker
         [Fact]
         [Trait("Level", "L0")]
         [Trait("Category", "Worker")]
+        public void MemoryOnlySnapshotsAreReportedWithoutCpuSamples()
+        {
+            var buckets = new MachineStatsBuckets { CpuCount = 4 };
+            var snapshot = new MachineSample
+            {
+                StartUtc = T0,
+                EndUtc = T0,
+                MemTotalBytes = 16 * GB,
+                MemUsedBytes = 8 * GB,
+                SwapUsedBytes = 2 * GB,
+            };
+            buckets.Add(in snapshot);
+
+            var lines = MachineStatsReport.Format(buckets, new[] { Step(1, "Build", 0, 10) }, NoSecrets, false, false);
+
+            Assert.StartsWith("CPU avg - peak - of 4 CPUs, memory peak 8.0 GB of 16.0 GB (50%), swap peak 2.0 GB, 0 samples", lines[0]);
+            Assert.Contains(lines, l => l.StartsWith("  1  Build") && l.Contains("8.0 GB") && l.Contains("  -"));
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Worker")]
         public void Steps_EachGetTheirOwnWindowStats()
         {
             var lines = MachineStatsReport.Format(TwoPhaseJob(), TwoSteps, NoSecrets, inContainer: false, hasIoWait: true);
@@ -88,6 +110,31 @@ namespace GitHub.Runner.Common.Tests.Worker
             Assert.EndsWith("0%", build);
             Assert.Contains(lines, l => l.StartsWith("  #  Step") && l.Contains("(of 4 CPUs)") && l.Contains("IO wait avg"));
             Assert.Contains("CPU iowait avg 2% peak 4%, steal avg 0%", lines);
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Worker")]
+        public void Steps_SkippedStepsHaveNoRowsOrMarkers()
+        {
+            var steps = new[]
+            {
+                new StepResult
+                {
+                    Number = 1,
+                    Name = "Skipped setup",
+                    StartedAt = T0,
+                    CompletedAt = T0.AddSeconds(5),
+                    Conclusion = GitHub.DistributedTask.WebApi.TaskResult.Skipped,
+                },
+                Step(2, "Build", 5, 10),
+            };
+
+            var lines = MachineStatsReport.Format(TwoPhaseJob(), steps, NoSecrets, false, false);
+
+            Assert.DoesNotContain(lines, l => l.Contains("Skipped setup"));
+            Assert.Contains(lines, l => l.StartsWith("  1  Build"));
+            Assert.Contains("Steps " + new string(' ', 15) + "1", lines);
         }
 
         [Fact]
@@ -160,10 +207,43 @@ namespace GitHub.Runner.Common.Tests.Worker
 
             var lines = MachineStatsReport.Format(buckets, steps, NoSecrets, inContainer: false, hasIoWait: false);
 
-            Assert.Contains("Steps 123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ", lines);
+            Assert.Contains("Steps 1", lines);
+            Assert.Contains("      Z", lines);
             Assert.Contains(lines, l => l.StartsWith("  Z  step 35"));
             Assert.Contains(lines, l => l.StartsWith("     step 36"));
             Assert.All(lines.Where(l => l.Contains('┤') || l.Contains('│') || l.Contains('└')), l => Assert.True(l.Length <= 6 + MachineStatsReport.ChartColumns, l));
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Worker")]
+        public void Charts_CollidingStepMarkersKeepTheirTimestampColumn()
+        {
+            var buckets = new MachineStatsBuckets { CpuCount = 2 };
+            buckets.Add(Sample(0, 0, GB));
+            buckets.Add(Sample(3599, 0, GB));
+            var steps = Enumerable.Range(1, 15)
+                .Select(n => Step(n, "setup " + n, n - 1, n))
+                .Append(Step(16, "Build", 15, 20))
+                .ToArray();
+
+            var lines = MachineStatsReport.Format(buckets, steps, NoSecrets, false, false);
+            var markers = "123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+            var markerStarts = lines.Select((line, index) => (line, index))
+                .Where(x => x.line.StartsWith("Steps "))
+                .Select(x => x.index)
+                .ToArray();
+
+            Assert.Equal(2, markerStarts.Length);
+            foreach (int start in markerStarts)
+            {
+                Assert.Equal("Steps 1", lines[start]);
+                for (int i = 1; i < 16; i++)
+                {
+                    Assert.Equal("      " + markers[i], lines[start + i]);
+                }
+            }
+            Assert.Contains(lines, l => l.StartsWith("  G  Build"));
         }
 
         [Fact]
@@ -186,7 +266,9 @@ namespace GitHub.Runner.Common.Tests.Worker
 
             var lines = MachineStatsReport.Format(buckets, steps, NoSecrets, inContainer: false, hasIoWait: false);
 
-            Assert.Contains("Steps 1" + new string(' ', MachineStatsReport.ChartColumns - 4) + "234", lines);
+            Assert.Contains("Steps 1" + new string(' ', MachineStatsReport.ChartColumns - 2) + "2", lines);
+            Assert.Contains(new string(' ', MachineStatsReport.ChartColumns + 5) + "3", lines);
+            Assert.Contains(new string(' ', MachineStatsReport.ChartColumns + 5) + "4", lines);
             Assert.Contains(lines, l => l.StartsWith("  4  Cleanup"));
         }
 

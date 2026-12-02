@@ -9,7 +9,7 @@ namespace GitHub.Runner.Common.Tests.Worker
     {
         private static readonly DateTime T0 = new(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
 
-        private static MachineCounters Counters(double seconds, ulong busy, ulong idle, ulong ioWait = 0, ulong steal = 0, ulong? psiCpu = null, ulong? psiMem = null, ulong? psiIo = null)
+        private static MachineCounters Counters(double seconds, ulong busy, ulong idle, ulong ioWait = 0, ulong steal = 0, ulong? psiCpu = null, ulong? psiMem = null, ulong? psiIo = null, ulong memUsed = 4UL << 30, ulong? swapUsed = 1UL << 20)
         {
             return new MachineCounters
             {
@@ -20,9 +20,9 @@ namespace GitHub.Runner.Common.Tests.Worker
                 CpuIoWait = ioWait,
                 CpuSteal = steal,
                 MemTotalBytes = 16UL << 30,
-                MemUsedBytes = 4UL << 30,
+                MemUsedBytes = memUsed,
                 SwapTotalBytes = 2UL << 30,
-                SwapUsedBytes = 1UL << 20,
+                SwapUsedBytes = swapUsed,
                 PsiCpuSomeUs = psiCpu,
                 PsiMemSomeUs = psiMem,
                 PsiIoSomeUs = psiIo,
@@ -129,6 +129,29 @@ namespace GitHub.Runner.Common.Tests.Worker
             Assert.Equal(1, total.Count);
             Assert.Equal(25.0, total.CpuBusyAvg, 6);
             Assert.False(total.HasPsi);
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Worker")]
+        public void TryDerive_PressureAndMemorySurviveInvalidCpuDelta()
+        {
+            var prev = Counters(0, busy: 100, idle: 100, psiCpu: 0, psiMem: 0, psiIo: 0);
+            var cur = Counters(1, busy: 99, idle: 200, psiCpu: 500_000, psiMem: 250_000, psiIo: 100_000, memUsed: 8UL << 30, swapUsed: 2UL << 30);
+
+            Assert.False(MachineSample.TryDerive(in prev, in cur, out var sample));
+            Assert.Equal<double?>(50.0, sample.PsiCpuPct);
+
+            var buckets = new MachineStatsBuckets();
+            buckets.Add(in sample);
+            var total = buckets.Total();
+
+            Assert.Equal(0, total.Count);
+            Assert.Equal(1, total.MemoryCount);
+            Assert.True(total.HasPsi);
+            Assert.Equal(50.0, total.PsiCpuAvg, 6);
+            Assert.Equal(8UL << 30, total.MemUsedMax);
+            Assert.Equal(2UL << 30, total.SwapUsedMax);
         }
 
         [Fact]
@@ -253,6 +276,35 @@ namespace GitHub.Runner.Common.Tests.Worker
             Assert.Equal(50.05, total.CpuBusyAvg, 6);
             Assert.Equal(T0, total.FirstUtc);
             Assert.Equal(T0.AddSeconds(1000), total.LastUtc);
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Worker")]
+        public void Buckets_MemoryOnlyObservationsStayBoundedWithoutCountingCpuSamples()
+        {
+            var buckets = new MachineStatsBuckets(capacity: 8);
+            for (int i = 0; i < 1000; i++)
+            {
+                var observation = new MachineSample
+                {
+                    StartUtc = T0.AddSeconds(i),
+                    EndUtc = T0.AddSeconds(i),
+                    MemTotalBytes = 1000,
+                    MemUsedBytes = (ulong)i,
+                    SwapUsedBytes = (ulong)i,
+                };
+                buckets.Add(in observation);
+            }
+
+            var total = buckets.Total();
+
+            Assert.True(buckets.BucketCount <= 8);
+            Assert.True(buckets.SamplesPerBucket > 1);
+            Assert.Equal(0, total.Count);
+            Assert.Equal(1000, total.MemoryCount);
+            Assert.Equal(999UL, total.MemUsedMax);
+            Assert.Equal(999UL, total.SwapUsedMax);
         }
 
         [Fact]

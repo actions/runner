@@ -41,45 +41,50 @@ namespace GitHub.Runner.Worker.MachineStats
 
         internal static bool TryDerive(in MachineCounters prev, in MachineCounters cur, out MachineSample sample)
         {
-            sample = default;
             long elapsedTicks = cur.TimestampTicks - prev.TimestampTicks;
-            if (elapsedTicks <= 0 ||
-                cur.CpuBusy < prev.CpuBusy ||
-                cur.CpuIdle < prev.CpuIdle ||
-                cur.CpuSteal < prev.CpuSteal)
-            {
-                return false;
-            }
-
-            ulong busy = cur.CpuBusy - prev.CpuBusy;
-            ulong ioWait = cur.CpuIoWait > prev.CpuIoWait ? cur.CpuIoWait - prev.CpuIoWait : 0;
-            ulong steal = cur.CpuSteal - prev.CpuSteal;
-            double total = (double)busy + (cur.CpuIdle - prev.CpuIdle) + ioWait + steal;
-            if (total <= 0)
-            {
-                return false;
-            }
-
-            double seconds = (double)elapsedTicks / Stopwatch.Frequency;
+            double seconds = elapsedTicks > 0 ? (double)elapsedTicks / Stopwatch.Frequency : 0;
             double elapsedUs = seconds * 1_000_000.0;
+            bool validCpu = elapsedTicks > 0 &&
+                cur.CpuBusy >= prev.CpuBusy &&
+                cur.CpuIdle >= prev.CpuIdle &&
+                cur.CpuSteal >= prev.CpuSteal;
+            ulong busy = validCpu ? cur.CpuBusy - prev.CpuBusy : 0;
+            ulong ioWait = cur.CpuIoWait > prev.CpuIoWait ? cur.CpuIoWait - prev.CpuIoWait : 0;
+            ulong steal = validCpu ? cur.CpuSteal - prev.CpuSteal : 0;
+            double total = validCpu
+                ? (double)busy + (cur.CpuIdle - prev.CpuIdle) + ioWait + steal
+                : 0;
+            validCpu &= total > 0;
 
             sample = new MachineSample
             {
                 StartUtc = prev.UtcTime,
                 EndUtc = cur.UtcTime,
                 Seconds = seconds,
-                CpuTotalTicks = total,
-                CpuBusyTicks = busy,
-                CpuIoWaitTicks = ioWait,
-                CpuStealTicks = steal,
+                CpuTotalTicks = validCpu ? total : 0,
+                CpuBusyTicks = validCpu ? busy : 0,
+                CpuIoWaitTicks = validCpu ? ioWait : 0,
+                CpuStealTicks = validCpu ? steal : 0,
                 MemTotalBytes = cur.MemTotalBytes,
                 MemUsedBytes = cur.MemUsedBytes,
                 SwapUsedBytes = cur.SwapUsedBytes,
-                PsiCpuPct = StallPct(prev.PsiCpuSomeUs, cur.PsiCpuSomeUs, elapsedUs),
-                PsiMemPct = StallPct(prev.PsiMemSomeUs, cur.PsiMemSomeUs, elapsedUs),
-                PsiIoPct = StallPct(prev.PsiIoSomeUs, cur.PsiIoSomeUs, elapsedUs),
+                PsiCpuPct = elapsedTicks > 0 ? StallPct(prev.PsiCpuSomeUs, cur.PsiCpuSomeUs, elapsedUs) : null,
+                PsiMemPct = elapsedTicks > 0 ? StallPct(prev.PsiMemSomeUs, cur.PsiMemSomeUs, elapsedUs) : null,
+                PsiIoPct = elapsedTicks > 0 ? StallPct(prev.PsiIoSomeUs, cur.PsiIoSomeUs, elapsedUs) : null,
             };
-            return true;
+            return validCpu;
+        }
+
+        internal static MachineSample Snapshot(in MachineCounters current)
+        {
+            return new MachineSample
+            {
+                StartUtc = current.UtcTime,
+                EndUtc = current.UtcTime,
+                MemTotalBytes = current.MemTotalBytes,
+                MemUsedBytes = current.MemUsedBytes,
+                SwapUsedBytes = current.SwapUsedBytes,
+            };
         }
 
         private static double? StallPct(ulong? prev, ulong? cur, double elapsedUs)
@@ -96,6 +101,8 @@ namespace GitHub.Runner.Worker.MachineStats
     public struct MachineStatsAggregate
     {
         public int Count;
+        public int MemoryCount;
+        public int PsiCount;
         public double Seconds;
         public DateTime FirstUtc;
         public DateTime LastUtc;
@@ -120,30 +127,23 @@ namespace GitHub.Runner.Worker.MachineStats
         public readonly double CpuBusyAvg => 100.0 * Average(CpuBusyTicks, CpuTotalTicks);
         public readonly double CpuIoWaitAvg => 100.0 * Average(CpuIoWaitTicks, CpuTotalTicks);
         public readonly double CpuStealAvg => 100.0 * Average(CpuStealTicks, CpuTotalTicks);
-        public readonly bool HasPsi => PsiSeconds > 0;
+        public readonly bool HasPsi => PsiCount > 0;
         public readonly double PsiCpuAvg => Average(PsiCpuPctSeconds, PsiSeconds);
         public readonly double PsiMemAvg => Average(PsiMemPctSeconds, PsiSeconds);
         public readonly double PsiIoAvg => Average(PsiIoPctSeconds, PsiSeconds);
 
         public void Add(in MachineSample s)
         {
-            if (Count == 0 || s.StartUtc < FirstUtc)
+            if (MemoryCount == 0 || s.StartUtc < FirstUtc)
             {
                 FirstUtc = s.StartUtc;
             }
-            if (Count == 0 || s.EndUtc > LastUtc)
+            if (MemoryCount == 0 || s.EndUtc > LastUtc)
             {
                 LastUtc = s.EndUtc;
             }
 
-            Count++;
-            Seconds += s.Seconds;
-            CpuTotalTicks += s.CpuTotalTicks;
-            CpuBusyTicks += s.CpuBusyTicks;
-            CpuBusyMax = Math.Max(CpuBusyMax, s.CpuBusyPct);
-            CpuIoWaitTicks += s.CpuIoWaitTicks;
-            CpuIoWaitMax = Math.Max(CpuIoWaitMax, s.CpuIoWaitPct);
-            CpuStealTicks += s.CpuStealTicks;
+            MemoryCount++;
             MemTotalBytes = Math.Max(MemTotalBytes, s.MemTotalBytes);
             MemUsedMax = Math.Max(MemUsedMax, s.MemUsedBytes);
             if (s.SwapUsedBytes is ulong swap)
@@ -151,8 +151,20 @@ namespace GitHub.Runner.Worker.MachineStats
                 HasSwap = true;
                 SwapUsedMax = Math.Max(SwapUsedMax, swap);
             }
-            if (s.PsiCpuPct is double cpu && s.PsiMemPct is double mem && s.PsiIoPct is double io)
+            if (s.CpuTotalTicks > 0)
             {
+                Count++;
+                Seconds += s.Seconds;
+                CpuTotalTicks += s.CpuTotalTicks;
+                CpuBusyTicks += s.CpuBusyTicks;
+                CpuBusyMax = Math.Max(CpuBusyMax, s.CpuBusyPct);
+                CpuIoWaitTicks += s.CpuIoWaitTicks;
+                CpuIoWaitMax = Math.Max(CpuIoWaitMax, s.CpuIoWaitPct);
+                CpuStealTicks += s.CpuStealTicks;
+            }
+            if (s.Seconds > 0 && s.PsiCpuPct is double cpu && s.PsiMemPct is double mem && s.PsiIoPct is double io)
+            {
+                PsiCount++;
                 PsiSeconds += s.Seconds;
                 PsiCpuPctSeconds += cpu * s.Seconds;
                 PsiCpuMax = Math.Max(PsiCpuMax, cpu);
@@ -165,20 +177,22 @@ namespace GitHub.Runner.Worker.MachineStats
 
         public void Merge(in MachineStatsAggregate o)
         {
-            if (o.Count == 0)
+            if (o.MemoryCount == 0)
             {
                 return;
             }
-            if (Count == 0 || o.FirstUtc < FirstUtc)
+            if (MemoryCount == 0 || o.FirstUtc < FirstUtc)
             {
                 FirstUtc = o.FirstUtc;
             }
-            if (Count == 0 || o.LastUtc > LastUtc)
+            if (MemoryCount == 0 || o.LastUtc > LastUtc)
             {
                 LastUtc = o.LastUtc;
             }
 
             Count += o.Count;
+            MemoryCount += o.MemoryCount;
+            PsiCount += o.PsiCount;
             Seconds += o.Seconds;
             CpuTotalTicks += o.CpuTotalTicks;
             CpuBusyTicks += o.CpuBusyTicks;
@@ -229,7 +243,7 @@ namespace GitHub.Runner.Worker.MachineStats
 
         public void Add(in MachineSample sample)
         {
-            if (_used == 0 || _buckets[_used - 1].Count >= _samplesPerBucket)
+            if (_used == 0 || _buckets[_used - 1].MemoryCount >= _samplesPerBucket)
             {
                 if (_used == _buckets.Length)
                 {
@@ -256,7 +270,10 @@ namespace GitHub.Runner.Worker.MachineStats
             for (int i = 0; i < _used; i++)
             {
                 ref readonly var b = ref _buckets[i];
-                if (b.FirstUtc < endUtc && b.LastUtc > startUtc)
+                bool overlaps = b.FirstUtc == b.LastUtc
+                    ? startUtc <= b.FirstUtc && b.FirstUtc < endUtc
+                    : b.FirstUtc < endUtc && b.LastUtc > startUtc;
+                if (overlaps)
                 {
                     window.Merge(in b);
                 }

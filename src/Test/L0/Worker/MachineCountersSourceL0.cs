@@ -150,7 +150,7 @@ namespace GitHub.Runner.Common.Tests.Worker
         [Trait("Category", "Worker")]
         public void LinuxSource_ReadsProcFilesWithAndWithoutPressure()
         {
-            string root = Path.Combine(Path.GetTempPath(), $"machine-stats-{Guid.NewGuid():N}");
+            string root = Path.Combine(AppContext.BaseDirectory, $"machine-stats-{Guid.NewGuid():N}");
             try
             {
                 Directory.CreateDirectory(root);
@@ -171,25 +171,24 @@ namespace GitHub.Runner.Common.Tests.Worker
                 File.WriteAllText(Path.Combine(root, "pressure", "memory"), "some avg10=0.00 avg60=0.00 avg300=0.00 total=7\n");
                 File.WriteAllText(Path.Combine(root, "pressure", "io"), "some avg10=0.00 avg60=0.00 avg300=0.00 total=9\n");
 
-                var withPressure = new LinuxMachineCountersSource(root);
-                Assert.True(withPressure.TryRead(out var withPsi));
+                Assert.True(source.TryRead(out var withPsi));
                 Assert.Equal(123456789UL, withPsi.PsiCpuSomeUs);
                 Assert.Equal(7UL, withPsi.PsiMemSomeUs);
                 Assert.Equal(9UL, withPsi.PsiIoSomeUs);
 
                 File.WriteAllText(Path.Combine(root, "pressure", "memory"), "garbage\n");
-                Assert.True(withPressure.TryRead(out var badMemPsi));
+                Assert.True(source.TryRead(out var badMemPsi));
                 Assert.Equal(16365432UL * 1024, badMemPsi.MemTotalBytes);
                 Assert.Equal(123456789UL, badMemPsi.PsiCpuSomeUs);
                 Assert.Null(badMemPsi.PsiMemSomeUs);
                 Assert.Equal(9UL, badMemPsi.PsiIoSomeUs);
 
                 File.WriteAllText(Path.Combine(root, "pressure", "memory"), "some avg10=0.00 avg60=0.00 avg300=0.00 total=8\n");
-                Assert.True(withPressure.TryRead(out var recovered));
+                Assert.True(source.TryRead(out var recovered));
                 Assert.Equal(8UL, recovered.PsiMemSomeUs);
 
                 File.Delete(Path.Combine(root, "stat"));
-                Assert.False(withPressure.TryRead(out _));
+                Assert.False(source.TryRead(out _));
                 Assert.ThrowsAny<IOException>(() => new LinuxMachineCountersSource(root));
             }
             finally
@@ -204,11 +203,30 @@ namespace GitHub.Runner.Common.Tests.Worker
         [InlineData(100, 150, 30, true, 80UL)]
         [InlineData(100, 100, 0, true, 0UL)]
         [InlineData(200, 150, 30, false, 0UL)]
+        [InlineData(200, 150, 100, false, 0UL)]
         [InlineData(-1, 150, 30, false, 0UL)]
+        [InlineData(0, -100, 200, false, 0UL)]
+        [InlineData(0, 200, -100, false, 0UL)]
         public void WindowsBusyTicks_RejectsATornSystemTimesRead(long idle, long kernelIncludingIdle, long user, bool ok, ulong busy)
         {
             Assert.Equal(ok, WindowsMachineCountersSource.TryBusyTicks(idle, kernelIncludingIdle, user, out ulong actual));
             Assert.Equal(busy, actual);
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Worker")]
+        public void MacPageSize_UsesKernelPageSizeForHostVmStats()
+        {
+            string requested = null;
+            int pageSize = MacMachineCountersSource.ReadHostPageSize(name =>
+            {
+                requested = name;
+                return name == "vm.pagesize" ? 16_384 : 4_096;
+            });
+
+            Assert.Equal("vm.pagesize", requested);
+            Assert.Equal(16_384, pageSize);
         }
 
         [Fact]

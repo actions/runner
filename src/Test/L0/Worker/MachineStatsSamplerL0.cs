@@ -63,6 +63,32 @@ namespace GitHub.Runner.Common.Tests.Worker
             }
         }
 
+        private sealed class InvalidCpuSource : MachineCountersSource
+        {
+            private int _reads;
+
+            public int Reads => Volatile.Read(ref _reads);
+
+            public override int CpuCount => 4;
+
+            public override bool TryRead(out MachineCounters counters)
+            {
+                int n = Interlocked.Increment(ref _reads);
+                counters = new MachineCounters
+                {
+                    TimestampTicks = (long)n * Stopwatch.Frequency,
+                    UtcTime = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddSeconds(n),
+                    CpuBusy = (ulong)(100 - n),
+                    CpuIdle = (ulong)n * 100,
+                    MemTotalBytes = 16UL << 30,
+                    MemUsedBytes = n == 1 ? 8UL << 30 : 2UL << 30,
+                    SwapTotalBytes = 4UL << 30,
+                    SwapUsedBytes = n == 1 ? 1UL << 30 : 10UL << 20,
+                };
+                return true;
+            }
+        }
+
         private sealed class ThreadCpuSource : MachineCountersSource
         {
             private readonly MachineCountersSource _inner;
@@ -187,6 +213,27 @@ namespace GitHub.Runner.Common.Tests.Worker
             Assert.Equal(processorGroup, buckets.CpuIsProcessorGroup);
             Assert.Equal(1, buckets.Total().Count);
             Assert.Equal(30, buckets.Total().CpuBusyAvg, 3);
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Worker")]
+        public async Task Sampling_MemorySnapshotsIncludeBaselineWithoutCpuSamples()
+        {
+            using var hc = new TestHostContext(this);
+            var source = new InvalidCpuSource();
+            var sampler = CreateSampler(hc, source, TimeSpan.FromHours(1));
+
+            sampler.Start();
+            await WaitUntil(() => source.Reads >= 1);
+            var buckets = await sampler.StopAsync();
+            var total = buckets.Total();
+
+            Assert.Equal(2, source.Reads);
+            Assert.Equal(0, total.Count);
+            Assert.Equal(2, total.MemoryCount);
+            Assert.Equal(8UL << 30, total.MemUsedMax);
+            Assert.Equal(1UL << 30, total.SwapUsedMax);
         }
 
         [Fact]

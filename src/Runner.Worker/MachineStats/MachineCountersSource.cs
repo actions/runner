@@ -3,6 +3,7 @@ using System.Buffers.Text;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 
 namespace GitHub.Runner.Worker.MachineStats
 {
@@ -153,8 +154,6 @@ namespace GitHub.Runner.Worker.MachineStats
         private readonly string _psiCpu;
         private readonly string _psiMem;
         private readonly string _psiIo;
-        private readonly bool _psiAvailable;
-
         public LinuxMachineCountersSource(string procRoot = "/proc")
         {
             _stat = Path.Combine(procRoot, "stat");
@@ -163,7 +162,6 @@ namespace GitHub.Runner.Worker.MachineStats
             _psiMem = Path.Combine(procRoot, "pressure", "memory");
             _psiIo = Path.Combine(procRoot, "pressure", "io");
             CpuCount = LinuxProcParser.CountCpus(File.ReadAllBytes(_stat));
-            _psiAvailable = File.Exists(_psiCpu) && File.Exists(_psiMem) && File.Exists(_psiIo);
         }
 
         public override int CpuCount { get; }
@@ -207,11 +205,6 @@ namespace GitHub.Runner.Worker.MachineStats
 
         private ulong? ReadPressure(string path)
         {
-            if (!_psiAvailable)
-            {
-                return null;
-            }
-
             try
             {
                 return LinuxProcParser.TryParsePressureSome(ReadHead(path), out ulong totalUs) ? totalUs : null;
@@ -247,10 +240,13 @@ namespace GitHub.Runner.Worker.MachineStats
         {
             nuint len = sizeof(ulong);
             sysctlbyname("hw.memsize\0"u8.ToArray(), ref _memTotal, ref len, IntPtr.Zero, 0);
-            int pageSize = 0;
-            len = sizeof(int);
-            sysctlbyname("hw.pagesize\0"u8.ToArray(), ref pageSize, ref len, IntPtr.Zero, 0);
-            _pageSize = (ulong)pageSize;
+            _pageSize = (ulong)ReadHostPageSize(name =>
+            {
+                int pageSize = 0;
+                nuint pageSizeLen = sizeof(int);
+                sysctlbyname(Encoding.ASCII.GetBytes(name + "\0"), ref pageSize, ref pageSizeLen, IntPtr.Zero, 0);
+                return pageSize;
+            });
             int cpuCount = 0;
             len = sizeof(int);
             sysctlbyname("hw.logicalcpu\0"u8.ToArray(), ref cpuCount, ref len, IntPtr.Zero, 0);
@@ -258,6 +254,8 @@ namespace GitHub.Runner.Worker.MachineStats
         }
 
         public override int CpuCount { get; }
+
+        internal static int ReadHostPageSize(Func<string, int> readIntSysctl) => readIntSysctl("vm.pagesize");
 
         public override bool TryRead(out MachineCounters counters)
         {
@@ -407,13 +405,19 @@ namespace GitHub.Runner.Worker.MachineStats
         internal static bool TryBusyTicks(long idle, long kernelIncludingIdle, long user, out ulong busy)
         {
             busy = 0;
-            long ticks = kernelIncludingIdle + user - idle;
-            if (idle < 0 || ticks < 0)
+            if (idle < 0 || kernelIncludingIdle < idle || user < 0)
             {
                 return false;
             }
 
-            busy = (ulong)ticks;
+            ulong kernel = (ulong)(kernelIncludingIdle - idle);
+            ulong userTicks = (ulong)user;
+            if (ulong.MaxValue - kernel < userTicks)
+            {
+                return false;
+            }
+
+            busy = kernel + userTicks;
             return true;
         }
 

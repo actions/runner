@@ -120,8 +120,14 @@ namespace GitHub.Runner.Worker.MachineStats
                         return false;
                     }
 
-                    if (hasPrev && MachineSample.TryDerive(in prev, in current, out var sample))
+                    if (hasPrev)
                     {
+                        MachineSample.TryDerive(in prev, in current, out var sample);
+                        buckets.Add(in sample);
+                    }
+                    else
+                    {
+                        var sample = MachineSample.Snapshot(in current);
                         buckets.Add(in sample);
                     }
                     prev = current;

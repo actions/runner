@@ -26,15 +26,16 @@ namespace GitHub.Runner.Worker.MachineStats
             }
 
             var total = buckets.Total();
-            if (total.Count == 0)
+            if (total.MemoryCount == 0)
             {
                 return lines;
             }
 
             int cpuCount = buckets.CpuCount;
             bool showCores = cpuCount > 0;
-            var headline = new StringBuilder("CPU avg ")
-                .Append(Pct(total.CpuBusyAvg)).Append(" peak ").Append(Pct(total.CpuBusyMax));
+            var headline = total.Count > 0
+                ? new StringBuilder("CPU avg ").Append(Pct(total.CpuBusyAvg)).Append(" peak ").Append(Pct(total.CpuBusyMax))
+                : new StringBuilder("CPU avg - peak -");
             if (showCores)
             {
                 headline.Append(Invariant($" of {cpuCount} CPUs"));
@@ -55,7 +56,7 @@ namespace GitHub.Runner.Worker.MachineStats
                     : "Scope: host-wide (all processes on this machine)");
 
             var timedSteps = (steps ?? Enumerable.Empty<StepResult>())
-                .Where(s => s?.StartedAt != null && s.CompletedAt != null)
+                .Where(s => s?.StartedAt != null && s.CompletedAt != null && s.Conclusion != GitHub.DistributedTask.WebApi.TaskResult.Skipped)
                 .OrderBy(s => s.StartedAt.Value)
                 .ThenBy(s => s.Number ?? int.MaxValue)
                 .ToList();
@@ -73,7 +74,7 @@ namespace GitHub.Runner.Worker.MachineStats
             lines.AddRange(footer);
             lines.Add(string.Empty);
 
-            if (hasIoWait)
+            if (hasIoWait && total.Count > 0)
             {
                 lines.Add($"CPU iowait avg {Pct(total.CpuIoWaitAvg)} peak {Pct(total.CpuIoWaitMax)}, steal avg {Pct(total.CpuStealAvg)}");
             }
@@ -86,9 +87,11 @@ namespace GitHub.Runner.Worker.MachineStats
 
             if (timedSteps.Count > 0)
             {
-                if (buckets.SamplesPerBucket > 1)
+                if (buckets.SamplesPerBucket > 1 && total.MemoryCount > 1)
                 {
-                    var resolution = TimeSpan.FromSeconds(total.Seconds * buckets.SamplesPerBucket / total.Count);
+                    var spanTicks = (total.LastUtc - total.FirstUtc).Ticks;
+                    var intervalCount = total.MemoryCount - 1;
+                    var resolution = TimeSpan.FromTicks((long)((double)spanTicks * buckets.SamplesPerBucket / intervalCount));
                     lines.Add($"Step resolution: {Duration(resolution)}; a short step also includes data from the steps around it");
                 }
 
@@ -101,7 +104,7 @@ namespace GitHub.Runner.Worker.MachineStats
                     string name = StepName(secretMasker.MaskSecrets(step.Name));
                     var window = buckets.Window(step.StartedAt.Value, step.CompletedAt.Value);
                     string duration = Duration(step.CompletedAt.Value - step.StartedAt.Value);
-                    if (window.Count == 0)
+                    if (window.MemoryCount == 0)
                     {
                         lines.Add(StepRow(marker, name, duration, "-", "-", "-", hasIoWait ? "-" : null));
                         continue;
@@ -111,10 +114,10 @@ namespace GitHub.Runner.Worker.MachineStats
                         marker,
                         name,
                         duration,
-                        Cpu(window.CpuBusyAvg, cpuCount),
-                        Cpu(window.CpuBusyMax, cpuCount),
+                        window.Count > 0 ? Cpu(window.CpuBusyAvg, cpuCount) : "-",
+                        window.Count > 0 ? Cpu(window.CpuBusyMax, cpuCount) : "-",
                         Bytes(window.MemUsedMax),
-                        hasIoWait ? Pct(window.CpuIoWaitAvg) : null));
+                        hasIoWait ? (window.Count > 0 ? Pct(window.CpuIoWaitAvg) : "-") : null));
                 }
             }
 
@@ -169,26 +172,29 @@ namespace GitHub.Runner.Worker.MachineStats
             }
 
             int count = Math.Min(timedSteps.Count, StepMarkers.Length);
-            var at = new int[count];
+            var collisionCounts = new int[ChartColumns];
+            var markerRows = new List<char[]>();
             for (int i = 0; i < count; i++)
             {
                 int x = span <= TimeSpan.Zero
                     ? 0
                     : (int)Math.Clamp(Math.Floor((timedSteps[i].StartedAt.Value - firstUtc) / span * ChartColumns), 0, ChartColumns - 1);
-                at[i] = i == 0 ? x : Math.Max(x, at[i - 1] + 1);
-            }
-            for (int i = count - 1; i >= 0; i--)
-            {
-                at[i] = Math.Min(at[i], i == count - 1 ? ChartColumns - 1 : at[i + 1] - 1);
+
+                int row = collisionCounts[x]++;
+                if (row == markerRows.Count)
+                {
+                    var markers = new char[ChartColumns];
+                    Array.Fill(markers, ' ');
+                    markerRows.Add(markers);
+                }
+                markerRows[row][x] = StepMarkers[i];
             }
 
-            var markers = new char[ChartColumns];
-            Array.Fill(markers, ' ');
-            for (int i = 0; i < count; i++)
+            for (int row = 0; row < markerRows.Count; row++)
             {
-                markers[at[i]] = StepMarkers[i];
+                string prefix = row == 0 ? "Steps " : AxisPad;
+                result.Add((prefix + new string(markerRows[row])).TrimEnd());
             }
-            result.Add(("Steps " + new string(markers)).TrimEnd());
             return result;
         }
 
