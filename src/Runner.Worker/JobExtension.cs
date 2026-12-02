@@ -249,6 +249,15 @@ namespace GitHub.Runner.Worker
                         }
                     }
 
+                    jobContext.Global.EnvironmentVariables.TryGetValue(Constants.Variables.Actions.MachineStats, out var machineStatsWorkflowEnv);
+                    if (MachineStatsSampler.IsEnabled(
+                        jobContext.Global.Variables.GetBoolean(Constants.Runner.Features.MachineStats),
+                        machineStatsWorkflowEnv,
+                        Environment.GetEnvironmentVariable(Constants.Variables.Actions.MachineStats)))
+                    {
+                        StartMachineStats();
+                    }
+
                     // Evaluate the job container
                     context.Debug("Evaluating job container");
                     var container = templateEvaluator.EvaluateJobContainer(message.JobContainer, jobContext.ExpressionValues, jobContext.ExpressionFunctions);
@@ -608,15 +617,6 @@ namespace GitHub.Runner.Worker
                     if (StringUtil.ConvertToBoolean(enableWarning, defaultValue: true))
                     {
                         _diskSpaceCheckTask = CheckDiskSpaceAsync(context, _diskSpaceCheckToken.Token);
-                    }
-
-                    jobContext.Global.EnvironmentVariables.TryGetValue(Constants.Variables.Actions.MachineStats, out var machineStatsWorkflowEnv);
-                    if (MachineStatsSampler.IsEnabled(
-                        jobContext.Global.Variables.GetBoolean(Constants.Runner.Features.MachineStats),
-                        machineStatsWorkflowEnv,
-                        Environment.GetEnvironmentVariable(Constants.Variables.Actions.MachineStats)))
-                    {
-                        StartMachineStats();
                     }
 
                     // Check server connectivity in background
@@ -1188,7 +1188,6 @@ namespace GitHub.Runner.Worker
                 var lines = MachineStatsReport.Format(
                     buckets,
                     jobContext.Global.StepsResult,
-                    Environment.ProcessorCount,
                     MachineStatsSampler.IsInContainer(),
                     hasIoWait: OperatingSystem.IsLinux());
                 if (lines.Count == 0)

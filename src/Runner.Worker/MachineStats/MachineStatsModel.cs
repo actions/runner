@@ -3,9 +3,7 @@ using System.Diagnostics;
 
 namespace GitHub.Runner.Worker.MachineStats
 {
-    // One raw cumulative snapshot from the OS. CPU fields are cumulative ticks in the OS's own unit,
-    // with busy + idle + iowait = total.
-    public readonly struct MachineCounters
+    internal readonly struct MachineCounters
     {
         public long TimestampTicks { get; init; }
         public DateTime UtcTime { get; init; }
@@ -22,11 +20,11 @@ namespace GitHub.Runner.Worker.MachineStats
         public ulong? PsiIoSomeUs { get; init; }
     }
 
-    // Machine state over the interval (StartUtc, EndUtc], derived from two consecutive snapshots.
     public readonly struct MachineSample
     {
         public DateTime StartUtc { get; init; }
         public DateTime EndUtc { get; init; }
+        public double Seconds { get; init; }
         public double CpuBusyPct { get; init; }
         public double CpuIoWaitPct { get; init; }
         public double CpuStealPct { get; init; }
@@ -37,7 +35,7 @@ namespace GitHub.Runner.Worker.MachineStats
         public double? PsiMemPct { get; init; }
         public double? PsiIoPct { get; init; }
 
-        public static bool TryDerive(in MachineCounters prev, in MachineCounters cur, out MachineSample sample)
+        internal static bool TryDerive(in MachineCounters prev, in MachineCounters cur, out MachineSample sample)
         {
             sample = default;
             long elapsedTicks = cur.TimestampTicks - prev.TimestampTicks;
@@ -50,15 +48,16 @@ namespace GitHub.Runner.Worker.MachineStats
             }
 
             ulong busy = cur.CpuBusy - prev.CpuBusy;
-            // proc(5): the iowait counter "may decrease in certain conditions", so a decrease is noise, not a reset.
             ulong ioWait = cur.CpuIoWait > prev.CpuIoWait ? cur.CpuIoWait - prev.CpuIoWait : 0;
-            double total = (double)busy + (cur.CpuIdle - prev.CpuIdle) + ioWait;
+            ulong steal = cur.CpuSteal - prev.CpuSteal;
+            double total = (double)busy + (cur.CpuIdle - prev.CpuIdle) + ioWait + steal;
             if (total <= 0)
             {
                 return false;
             }
 
-            double elapsedUs = elapsedTicks * 1_000_000.0 / Stopwatch.Frequency;
+            double seconds = (double)elapsedTicks / Stopwatch.Frequency;
+            double elapsedUs = seconds * 1_000_000.0;
             if (!TryStallPct(prev.PsiCpuSomeUs, cur.PsiCpuSomeUs, elapsedUs, out var psiCpu) ||
                 !TryStallPct(prev.PsiMemSomeUs, cur.PsiMemSomeUs, elapsedUs, out var psiMem) ||
                 !TryStallPct(prev.PsiIoSomeUs, cur.PsiIoSomeUs, elapsedUs, out var psiIo))
@@ -70,9 +69,10 @@ namespace GitHub.Runner.Worker.MachineStats
             {
                 StartUtc = prev.UtcTime,
                 EndUtc = cur.UtcTime,
+                Seconds = seconds,
                 CpuBusyPct = 100.0 * busy / total,
                 CpuIoWaitPct = 100.0 * ioWait / total,
-                CpuStealPct = 100.0 * (cur.CpuSteal - prev.CpuSteal) / total,
+                CpuStealPct = 100.0 * steal / total,
                 MemTotalBytes = cur.MemTotalBytes,
                 MemUsedBytes = cur.MemUsedBytes,
                 SwapUsedBytes = cur.SwapUsedBytes,
@@ -101,35 +101,36 @@ namespace GitHub.Runner.Worker.MachineStats
         }
     }
 
-    // Mergeable summary of samples. Holds exactly what the report prints.
     public struct MachineStatsAggregate
     {
         public int Count;
+        public double Seconds;
         public DateTime FirstUtc;
         public DateTime LastUtc;
-        public double CpuBusySum;
+        public double CpuBusyPctSeconds;
         public double CpuBusyMax;
-        public double CpuIoWaitSum;
+        public double CpuIoWaitPctSeconds;
         public double CpuIoWaitMax;
-        public double CpuStealSum;
+        public double CpuStealPctSeconds;
         public ulong MemTotalBytes;
         public ulong MemUsedMax;
         public bool HasSwap;
         public ulong SwapUsedMax;
-        public int PsiCount;
-        public double PsiCpuSum;
+        public double PsiSeconds;
+        public double PsiCpuPctSeconds;
         public double PsiCpuMax;
-        public double PsiMemSum;
+        public double PsiMemPctSeconds;
         public double PsiMemMax;
-        public double PsiIoSum;
+        public double PsiIoPctSeconds;
         public double PsiIoMax;
 
-        public readonly double CpuBusyAvg => Count == 0 ? 0 : CpuBusySum / Count;
-        public readonly double CpuIoWaitAvg => Count == 0 ? 0 : CpuIoWaitSum / Count;
-        public readonly double CpuStealAvg => Count == 0 ? 0 : CpuStealSum / Count;
-        public readonly double PsiCpuAvg => PsiCount == 0 ? 0 : PsiCpuSum / PsiCount;
-        public readonly double PsiMemAvg => PsiCount == 0 ? 0 : PsiMemSum / PsiCount;
-        public readonly double PsiIoAvg => PsiCount == 0 ? 0 : PsiIoSum / PsiCount;
+        public readonly double CpuBusyAvg => Average(CpuBusyPctSeconds, Seconds);
+        public readonly double CpuIoWaitAvg => Average(CpuIoWaitPctSeconds, Seconds);
+        public readonly double CpuStealAvg => Average(CpuStealPctSeconds, Seconds);
+        public readonly bool HasPsi => PsiSeconds > 0;
+        public readonly double PsiCpuAvg => Average(PsiCpuPctSeconds, PsiSeconds);
+        public readonly double PsiMemAvg => Average(PsiMemPctSeconds, PsiSeconds);
+        public readonly double PsiIoAvg => Average(PsiIoPctSeconds, PsiSeconds);
 
         public void Add(in MachineSample s)
         {
@@ -143,11 +144,12 @@ namespace GitHub.Runner.Worker.MachineStats
             }
 
             Count++;
-            CpuBusySum += s.CpuBusyPct;
+            Seconds += s.Seconds;
+            CpuBusyPctSeconds += s.CpuBusyPct * s.Seconds;
             CpuBusyMax = Math.Max(CpuBusyMax, s.CpuBusyPct);
-            CpuIoWaitSum += s.CpuIoWaitPct;
+            CpuIoWaitPctSeconds += s.CpuIoWaitPct * s.Seconds;
             CpuIoWaitMax = Math.Max(CpuIoWaitMax, s.CpuIoWaitPct);
-            CpuStealSum += s.CpuStealPct;
+            CpuStealPctSeconds += s.CpuStealPct * s.Seconds;
             MemTotalBytes = Math.Max(MemTotalBytes, s.MemTotalBytes);
             MemUsedMax = Math.Max(MemUsedMax, s.MemUsedBytes);
             if (s.SwapUsedBytes is ulong swap)
@@ -157,12 +159,12 @@ namespace GitHub.Runner.Worker.MachineStats
             }
             if (s.PsiCpuPct is double cpu && s.PsiMemPct is double mem && s.PsiIoPct is double io)
             {
-                PsiCount++;
-                PsiCpuSum += cpu;
+                PsiSeconds += s.Seconds;
+                PsiCpuPctSeconds += cpu * s.Seconds;
                 PsiCpuMax = Math.Max(PsiCpuMax, cpu);
-                PsiMemSum += mem;
+                PsiMemPctSeconds += mem * s.Seconds;
                 PsiMemMax = Math.Max(PsiMemMax, mem);
-                PsiIoSum += io;
+                PsiIoPctSeconds += io * s.Seconds;
                 PsiIoMax = Math.Max(PsiIoMax, io);
             }
         }
@@ -183,28 +185,28 @@ namespace GitHub.Runner.Worker.MachineStats
             }
 
             Count += o.Count;
-            CpuBusySum += o.CpuBusySum;
+            Seconds += o.Seconds;
+            CpuBusyPctSeconds += o.CpuBusyPctSeconds;
             CpuBusyMax = Math.Max(CpuBusyMax, o.CpuBusyMax);
-            CpuIoWaitSum += o.CpuIoWaitSum;
+            CpuIoWaitPctSeconds += o.CpuIoWaitPctSeconds;
             CpuIoWaitMax = Math.Max(CpuIoWaitMax, o.CpuIoWaitMax);
-            CpuStealSum += o.CpuStealSum;
+            CpuStealPctSeconds += o.CpuStealPctSeconds;
             MemTotalBytes = Math.Max(MemTotalBytes, o.MemTotalBytes);
             MemUsedMax = Math.Max(MemUsedMax, o.MemUsedMax);
             HasSwap |= o.HasSwap;
             SwapUsedMax = Math.Max(SwapUsedMax, o.SwapUsedMax);
-            PsiCount += o.PsiCount;
-            PsiCpuSum += o.PsiCpuSum;
+            PsiSeconds += o.PsiSeconds;
+            PsiCpuPctSeconds += o.PsiCpuPctSeconds;
             PsiCpuMax = Math.Max(PsiCpuMax, o.PsiCpuMax);
-            PsiMemSum += o.PsiMemSum;
+            PsiMemPctSeconds += o.PsiMemPctSeconds;
             PsiMemMax = Math.Max(PsiMemMax, o.PsiMemMax);
-            PsiIoSum += o.PsiIoSum;
+            PsiIoPctSeconds += o.PsiIoPctSeconds;
             PsiIoMax = Math.Max(PsiIoMax, o.PsiIoMax);
         }
+
+        private static double Average(double pctSeconds, double seconds) => seconds > 0 ? pctSeconds / seconds : 0;
     }
 
-    // Time-ordered aggregates in a fixed preallocated array. When the array fills, adjacent pairs
-    // merge and each bucket covers twice as many samples, so memory is bounded for any job length
-    // and Add never allocates.
     public sealed class MachineStatsBuckets
     {
         public const int DefaultCapacity = 1024;
@@ -222,7 +224,11 @@ namespace GitHub.Runner.Worker.MachineStats
             _buckets = new MachineStatsAggregate[capacity];
         }
 
+        public int CpuCount { get; init; }
+
         public int BucketCount => _used;
+
+        public int SamplesPerBucket => _samplesPerBucket;
 
         public void Add(in MachineSample sample)
         {
@@ -247,8 +253,6 @@ namespace GitHub.Runner.Worker.MachineStats
             return total;
         }
 
-        // Buckets whose time span overlaps (startUtc, endUtc). A bucket that straddles a boundary
-        // counts on both sides, so a step shorter than one sample still gets the sample covering it.
         public MachineStatsAggregate Window(DateTime startUtc, DateTime endUtc)
         {
             var window = default(MachineStatsAggregate);
@@ -263,7 +267,6 @@ namespace GitHub.Runner.Worker.MachineStats
             return window;
         }
 
-        // Merges consecutive buckets into at most maxColumns time-ordered columns.
         public MachineStatsAggregate[] Columns(int maxColumns)
         {
             int columns = Math.Min(maxColumns, _used);

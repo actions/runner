@@ -6,12 +6,12 @@ using System.Runtime.InteropServices;
 
 namespace GitHub.Runner.Worker.MachineStats
 {
-    // Reads one host-wide snapshot. Implementations never throw from TryRead.
-    public abstract class MachineCountersSource
+    internal abstract class MachineCountersSource
     {
+        public abstract int CpuCount { get; }
+
         public abstract bool TryRead(out MachineCounters counters);
 
-        // Null on an OS with no implementation, which turns the feature off.
         public static MachineCountersSource ForCurrentOS()
         {
             if (OperatingSystem.IsLinux())
@@ -26,14 +26,12 @@ namespace GitHub.Runner.Worker.MachineStats
             {
                 return new WindowsMachineCountersSource();
             }
-            return null;
+            throw new PlatformNotSupportedException("No machine counters source for this OS.");
         }
     }
 
-    public static class LinuxProcParser
+    internal static class LinuxProcParser
     {
-        // First line of /proc/stat: "cpu  user nice system idle iowait irq softirq steal guest guest_nice".
-        // guest and guest_nice are already counted inside user and nice.
         public static bool TryParseStat(ReadOnlySpan<byte> text, out ulong busy, out ulong idle, out ulong ioWait, out ulong steal)
         {
             busy = idle = ioWait = steal = 0;
@@ -44,6 +42,7 @@ namespace GitHub.Runner.Worker.MachineStats
 
             var line = FirstLine(text)[4..];
             Span<ulong> f = stackalloc ulong[8];
+            f.Clear();
             int n = 0;
             while (n < f.Length)
             {
@@ -61,11 +60,31 @@ namespace GitHub.Runner.Worker.MachineStats
                 return false;
             }
 
-            busy = f[0] + f[1] + f[2] + f[5] + f[6] + f[7];
+            busy = f[0] + f[1] + f[2] + f[5] + f[6];
             idle = f[3];
             ioWait = f[4];
             steal = f[7];
             return true;
+        }
+
+        public static int CountCpus(ReadOnlySpan<byte> text)
+        {
+            int count = 0;
+            while (text.StartsWith("cpu"u8))
+            {
+                if (text.Length > 3 && char.IsAsciiDigit((char)text[3]))
+                {
+                    count++;
+                }
+
+                int nl = text.IndexOf((byte)'\n');
+                if (nl < 0)
+                {
+                    break;
+                }
+                text = text[(nl + 1)..];
+            }
+            return count;
         }
 
         public static bool TryParseMeminfo(ReadOnlySpan<byte> text, out ulong totalBytes, out ulong usedBytes, out ulong? swapTotalBytes, out ulong? swapUsedBytes)
@@ -86,7 +105,6 @@ namespace GitHub.Runner.Worker.MachineStats
             return true;
         }
 
-        // First line of /proc/pressure/{cpu,memory,io}: "some avg10=0.00 avg60=0.00 avg300=0.00 total=<µs>".
         public static bool TryParsePressureSome(ReadOnlySpan<byte> text, out ulong totalUs)
         {
             totalUs = 0;
@@ -125,7 +143,7 @@ namespace GitHub.Runner.Worker.MachineStats
         }
     }
 
-    public sealed class LinuxMachineCountersSource : MachineCountersSource
+    internal sealed class LinuxMachineCountersSource : MachineCountersSource
     {
         private readonly byte[] _buffer = new byte[8192];
         private readonly string _stat;
@@ -142,9 +160,11 @@ namespace GitHub.Runner.Worker.MachineStats
             _psiCpu = Path.Combine(procRoot, "pressure", "cpu");
             _psiMem = Path.Combine(procRoot, "pressure", "memory");
             _psiIo = Path.Combine(procRoot, "pressure", "io");
-            // Probe once so a kernel or container without PSI never pays for a failed open each tick.
+            CpuCount = LinuxProcParser.CountCpus(File.ReadAllBytes(_stat));
             _psiAvailable = File.Exists(_psiCpu) && File.Exists(_psiMem) && File.Exists(_psiIo);
         }
+
+        public override int CpuCount { get; }
 
         public override bool TryRead(out MachineCounters counters)
         {
@@ -153,8 +173,8 @@ namespace GitHub.Runner.Worker.MachineStats
             {
                 long timestamp = Stopwatch.GetTimestamp();
                 var utc = DateTime.UtcNow;
-                if (!LinuxProcParser.TryParseStat(Read(_stat), out ulong busy, out ulong idle, out ulong ioWait, out ulong steal) ||
-                    !LinuxProcParser.TryParseMeminfo(Read(_meminfo), out ulong memTotal, out ulong memUsed, out ulong? swapTotal, out ulong? swapUsed))
+                if (!LinuxProcParser.TryParseStat(ReadHead(_stat), out ulong busy, out ulong idle, out ulong ioWait, out ulong steal) ||
+                    !LinuxProcParser.TryParseMeminfo(ReadHead(_meminfo), out ulong memTotal, out ulong memUsed, out ulong? swapTotal, out ulong? swapUsed))
                 {
                     return false;
                 }
@@ -198,7 +218,7 @@ namespace GitHub.Runner.Worker.MachineStats
             totalUs = null;
             try
             {
-                if (!LinuxProcParser.TryParsePressureSome(Read(path), out ulong value))
+                if (!LinuxProcParser.TryParsePressureSome(ReadHead(path), out ulong value))
                 {
                     return false;
                 }
@@ -211,9 +231,7 @@ namespace GitHub.Runner.Worker.MachineStats
             }
         }
 
-        // One read is enough: procfs returns the whole file up to the buffer size, and only the
-        // head of /proc/stat is parsed, so a many-core host's long file is never read in full.
-        private ReadOnlySpan<byte> Read(string path)
+        private ReadOnlySpan<byte> ReadHead(string path)
         {
             using var handle = File.OpenHandle(path, FileMode.Open, FileAccess.Read);
             int read = RandomAccess.Read(handle, _buffer, 0);
@@ -221,7 +239,7 @@ namespace GitHub.Runner.Worker.MachineStats
         }
     }
 
-    public sealed class MacMachineCountersSource : MachineCountersSource
+    internal sealed class MacMachineCountersSource : MachineCountersSource
     {
         private const int HOST_CPU_LOAD_INFO = 3;
         private const int HOST_VM_INFO64 = 4;
@@ -243,7 +261,13 @@ namespace GitHub.Runner.Worker.MachineStats
             len = sizeof(int);
             sysctlbyname("hw.pagesize\0"u8.ToArray(), ref pageSize, ref len, IntPtr.Zero, 0);
             _pageSize = (ulong)pageSize;
+            int cpuCount = 0;
+            len = sizeof(int);
+            sysctlbyname("hw.logicalcpu\0"u8.ToArray(), ref cpuCount, ref len, IntPtr.Zero, 0);
+            CpuCount = cpuCount;
         }
+
+        public override int CpuCount { get; }
 
         public override bool TryRead(out MachineCounters counters)
         {
@@ -341,8 +365,17 @@ namespace GitHub.Runner.Worker.MachineStats
         private static extern int sysctlbyname(byte[] name, ref XswUsage oldp, ref nuint oldlenp, IntPtr newp, nuint newlen);
     }
 
-    public sealed class WindowsMachineCountersSource : MachineCountersSource
+    internal sealed class WindowsMachineCountersSource : MachineCountersSource
     {
+        public WindowsMachineCountersSource()
+        {
+            CpuCount = GetThreadGroupAffinity(GetCurrentThread(), out var affinity)
+                ? (int)GetActiveProcessorCount(affinity.Group)
+                : 0;
+        }
+
+        public override int CpuCount { get; }
+
         public override bool TryRead(out MachineCounters counters)
         {
             counters = default;
@@ -350,7 +383,7 @@ namespace GitHub.Runner.Worker.MachineStats
             {
                 long timestamp = Stopwatch.GetTimestamp();
                 var utc = DateTime.UtcNow;
-                if (!GetSystemTimes(out long idle, out long kernel, out long user))
+                if (!GetSystemTimes(out long idle, out long kernelIncludingIdle, out long user))
                 {
                     return false;
                 }
@@ -361,12 +394,11 @@ namespace GitHub.Runner.Worker.MachineStats
                     return false;
                 }
 
-                // Kernel time includes idle time.
                 counters = new MachineCounters
                 {
                     TimestampTicks = timestamp,
                     UtcTime = utc,
-                    CpuBusy = (ulong)(kernel + user - idle),
+                    CpuBusy = (ulong)(kernelIncludingIdle + user - idle),
                     CpuIdle = (ulong)idle,
                     MemTotalBytes = mem.TotalPhys,
                     MemUsedBytes = mem.TotalPhys - mem.AvailPhys,
@@ -386,6 +418,24 @@ namespace GitHub.Runner.Worker.MachineStats
             public uint MemoryLoad;
             public ulong TotalPhys, AvailPhys, TotalPageFile, AvailPageFile, TotalVirtual, AvailVirtual, AvailExtendedVirtual;
         }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct GroupAffinity
+        {
+            public nuint Mask;
+            public ushort Group;
+            public ushort Reserved0, Reserved1, Reserved2;
+        }
+
+        [DllImport("kernel32")]
+        private static extern IntPtr GetCurrentThread();
+
+        [DllImport("kernel32", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool GetThreadGroupAffinity(IntPtr thread, out GroupAffinity affinity);
+
+        [DllImport("kernel32")]
+        private static extern uint GetActiveProcessorCount(ushort groupNumber);
 
         [DllImport("kernel32", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]

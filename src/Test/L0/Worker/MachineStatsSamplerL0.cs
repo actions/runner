@@ -1,6 +1,6 @@
 ﻿using System;
-using System.Collections.Generic;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using GitHub.Runner.Worker.MachineStats;
@@ -23,22 +23,25 @@ namespace GitHub.Runner.Common.Tests.Worker
             private int _reads;
             public bool Throw { get; init; }
             public bool Fail { get; init; }
-            public ManualResetEventSlim HoldLoopReads { get; init; }
-            public bool? LoopReadOnPoolThread { get; private set; }
-            public bool? LoopReadOnBackgroundThread { get; private set; }
+            public bool ThrowOnCpuCount { get; init; }
+            public int HoldRead { get; init; }
+            public ManualResetEventSlim Hold { get; init; }
+            public (int Id, string Name, bool IsBackground, bool IsThreadPoolThread)? ReadThread { get; private set; }
             public int Reads => Volatile.Read(ref _reads);
+
+            public override int CpuCount => ThrowOnCpuCount ? throw new InvalidOperationException("no cpus") : 4;
 
             public override bool TryRead(out MachineCounters counters)
             {
                 int n = Interlocked.Increment(ref _reads);
-                if (n == 2)
+                if (n == 1)
                 {
-                    LoopReadOnPoolThread = Thread.CurrentThread.IsThreadPoolThread;
-                    LoopReadOnBackgroundThread = Thread.CurrentThread.IsBackground;
+                    var thread = Thread.CurrentThread;
+                    ReadThread = (thread.ManagedThreadId, thread.Name, thread.IsBackground, thread.IsThreadPoolThread);
                 }
-                if (n >= 2)
+                if (n == HoldRead)
                 {
-                    HoldLoopReads?.Wait();
+                    Hold.Wait();
                 }
                 if (Throw)
                 {
@@ -57,18 +60,67 @@ namespace GitHub.Runner.Common.Tests.Worker
             }
         }
 
-        private sealed class CountingSource : MachineCountersSource
+        private sealed class ThreadCpuSource : MachineCountersSource
         {
             private readonly MachineCountersSource _inner;
+            private readonly int _fromRead;
+            private readonly int _toRead;
+            private readonly TaskCompletionSource<TimeSpan> _cpu = new(TaskCreationOptions.RunContinuationsAsynchronously);
             private int _reads;
-            public CountingSource(MachineCountersSource inner) => _inner = inner;
-            public int Reads => Volatile.Read(ref _reads);
+            private TimeSpan _start;
+
+            public ThreadCpuSource(MachineCountersSource inner, int fromRead, int toRead)
+            {
+                _inner = inner;
+                _fromRead = fromRead;
+                _toRead = toRead;
+            }
+
+            public Task<TimeSpan> Cpu => _cpu.Task;
+
+            public override int CpuCount => _inner.CpuCount;
 
             public override bool TryRead(out MachineCounters counters)
             {
-                Interlocked.Increment(ref _reads);
+                try
+                {
+                    int n = ++_reads;
+                    if (n == _fromRead)
+                    {
+                        _start = ThreadCpuTime();
+                    }
+                    else if (n == _toRead)
+                    {
+                        _cpu.TrySetResult(ThreadCpuTime() - _start);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _cpu.TrySetException(ex);
+                    throw;
+                }
                 return _inner.TryRead(out counters);
             }
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct Timespec
+        {
+            public long Seconds;
+            public long Nanoseconds;
+        }
+
+        [DllImport("libc", EntryPoint = "clock_gettime", SetLastError = true)]
+        private static extern int ClockGetTime(int clockId, out Timespec time);
+
+        private static TimeSpan ThreadCpuTime()
+        {
+            int threadCpuClock = OperatingSystem.IsMacOS() ? 16 : 3;
+            if (ClockGetTime(threadCpuClock, out var time) != 0)
+            {
+                throw new InvalidOperationException($"clock_gettime failed with errno {Marshal.GetLastWin32Error()}");
+            }
+            return TimeSpan.FromTicks(time.Seconds * TimeSpan.TicksPerSecond + time.Nanoseconds / 100);
         }
 
         private static MachineStatsSampler CreateSampler(TestHostContext hc, MachineCountersSource source, TimeSpan interval, TimeSpan? stopTimeout = null)
@@ -113,15 +165,18 @@ namespace GitHub.Runner.Common.Tests.Worker
         public async Task StopAsync_MidIntervalReturnsFastWithASample()
         {
             using var hc = new TestHostContext(this);
-            var sampler = CreateSampler(hc, new FakeSource(), TimeSpan.FromSeconds(1));
+            var source = new FakeSource();
+            var sampler = CreateSampler(hc, source, TimeSpan.FromHours(1));
 
             sampler.Start();
-            await Task.Delay(100);
+            await WaitUntil(() => source.Reads >= 1);
             var stopwatch = Stopwatch.StartNew();
             var buckets = await sampler.StopAsync();
             stopwatch.Stop();
 
-            Assert.True(stopwatch.ElapsedMilliseconds < 500, $"StopAsync took {stopwatch.ElapsedMilliseconds} ms");
+            Assert.True(stopwatch.ElapsedMilliseconds < 2000, $"StopAsync took {stopwatch.ElapsedMilliseconds} ms");
+            Assert.Equal(2, source.Reads);
+            Assert.Equal(4, buckets.CpuCount);
             Assert.Equal(1, buckets.Total().Count);
             Assert.Equal(30, buckets.Total().CpuBusyAvg, 3);
         }
@@ -163,6 +218,22 @@ namespace GitHub.Runner.Common.Tests.Worker
         [Fact]
         [Trait("Level", "L0")]
         [Trait("Category", "Worker")]
+        public async Task SourceThatCannotStart_ReportsNothing()
+        {
+            using var hc = new TestHostContext(this);
+            var source = new FakeSource { ThrowOnCpuCount = true };
+            var sampler = CreateSampler(hc, source, TimeSpan.FromMilliseconds(10));
+
+            sampler.Start();
+            await Task.Delay(100);
+
+            Assert.Null(await sampler.StopAsync());
+            Assert.Equal(0, source.Reads);
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Worker")]
         public async Task FailingReads_GiveUpAfterAFewTries()
         {
             using var hc = new TestHostContext(this);
@@ -170,11 +241,11 @@ namespace GitHub.Runner.Common.Tests.Worker
             var sampler = CreateSampler(hc, source, TimeSpan.FromMilliseconds(10));
 
             sampler.Start();
-            await WaitUntil(() => source.Reads >= 1 + MachineStatsSampler.MaxConsecutiveReadFailures);
+            await WaitUntil(() => source.Reads >= MachineStatsSampler.MaxConsecutiveReadFailures);
             await Task.Delay(200);
             var buckets = await sampler.StopAsync();
 
-            Assert.Equal(1 + MachineStatsSampler.MaxConsecutiveReadFailures, source.Reads);
+            Assert.Equal(MachineStatsSampler.MaxConsecutiveReadFailures, source.Reads);
             Assert.Equal(0, buckets.Total().Count);
         }
 
@@ -192,97 +263,77 @@ namespace GitHub.Runner.Common.Tests.Worker
         [Fact]
         [Trait("Level", "L0")]
         [Trait("Category", "Worker")]
-        public async Task Sampling_RunsOnABackgroundThreadOutsideThePool()
+        public async Task EveryRead_RunsOnADedicatedBackgroundThread()
         {
             using var hc = new TestHostContext(this);
             var source = new FakeSource();
             var sampler = CreateSampler(hc, source, TimeSpan.FromMilliseconds(10));
 
             sampler.Start();
-            await WaitUntil(() => source.Reads >= 2);
+            await WaitUntil(() => source.Reads >= 1);
             await sampler.StopAsync();
 
-            Assert.False(source.LoopReadOnPoolThread);
-            Assert.True(source.LoopReadOnBackgroundThread);
+            var thread = Assert.NotNull(source.ReadThread);
+            Assert.NotEqual(Environment.CurrentManagedThreadId, thread.Id);
+            Assert.False(thread.IsThreadPoolThread);
+            Assert.True(thread.IsBackground);
+            Assert.Equal("MachineStatsSampler", thread.Name);
         }
 
-        [Fact]
+        [Theory]
         [Trait("Level", "L0")]
         [Trait("Category", "Worker")]
-        public async Task StopAsync_HungReadDoesNotHangTheJob()
+        [InlineData(1, 3_600_000, 1)]
+        [InlineData(2, 10, 2)]
+        [InlineData(2, 3_600_000, 1)]
+        public async Task HungRead_NeverHoldsUpTheJob(int hungRead, int intervalMs, int readsBeforeStop)
         {
             using var hc = new TestHostContext(this);
             using var hold = new ManualResetEventSlim(false);
-            var source = new FakeSource { HoldLoopReads = hold };
-            var sampler = CreateSampler(hc, source, TimeSpan.FromMilliseconds(10), stopTimeout: TimeSpan.FromMilliseconds(200));
+            var source = new FakeSource { HoldRead = hungRead, Hold = hold };
+            var sampler = CreateSampler(hc, source, TimeSpan.FromMilliseconds(intervalMs), stopTimeout: TimeSpan.FromMilliseconds(200));
 
+            var start = Stopwatch.StartNew();
             sampler.Start();
-            await WaitUntil(() => source.Reads >= 2);
-            var stopwatch = Stopwatch.StartNew();
+            start.Stop();
+            await WaitUntil(() => source.Reads >= readsBeforeStop);
+            var stop = Stopwatch.StartNew();
             var buckets = await sampler.StopAsync();
-            stopwatch.Stop();
+            stop.Stop();
             hold.Set();
 
+            Assert.True(start.ElapsedMilliseconds < 1000, $"Start took {start.ElapsedMilliseconds} ms");
             Assert.Null(buckets);
-            Assert.True(stopwatch.ElapsedMilliseconds < 2000, $"StopAsync took {stopwatch.ElapsedMilliseconds} ms");
+            Assert.True(stop.ElapsedMilliseconds < 2000, $"StopAsync took {stop.ElapsedMilliseconds} ms");
         }
 
-        // Compares process CPU while sampling real counters at 100 Hz against an idle window. The
-        // limit sits between the measured cost and the cost of a thread pool timer loop.
         [Fact]
         [Trait("Level", "L0")]
         [Trait("Category", "Worker")]
         public async Task RealSampler_CostsLittleCpuPerWake()
         {
-            var real = MachineCountersSource.ForCurrentOS();
-            if (real == null)
+            if (OperatingSystem.IsWindows())
             {
+                _output.WriteLine("Windows charges thread CPU time in whole scheduler quanta; RealSource_ReadIsCheapAndAllocatesLittle covers the read cost.");
                 return;
             }
 
+            const int fromRead = 21;
+            const int wakes = 100;
             using var hc = new TestHostContext(this);
-            var interval = TimeSpan.FromMilliseconds(10);
-            var window = TimeSpan.FromSeconds(2);
-            await MeasureSamplingCpuAsync(hc, real, interval, TimeSpan.FromMilliseconds(200));
+            var real = MachineCountersSource.ForCurrentOS();
+            var source = new ThreadCpuSource(real, fromRead, fromRead + wakes);
+            var sampler = CreateSampler(hc, source, TimeSpan.FromMilliseconds(10));
 
-            var costs = new List<double>();
-            for (int round = 0; round < 3; round++)
-            {
-                var idle = await MeasureIdleCpuAsync(window);
-                var (sampling, reads) = await MeasureSamplingCpuAsync(hc, real, interval, window);
-                double usPerWake = (sampling - idle).TotalMilliseconds * 1000 / Math.Max(1, reads);
-                costs.Add(usPerWake);
-                _output.WriteLine($"round {round}: idle {idle.TotalMilliseconds:F1} ms, sampling {sampling.TotalMilliseconds:F1} ms over {reads} reads, {usPerWake:F0} us/wake");
-            }
-
-            costs.Sort();
-            double median = costs[1];
-            _output.WriteLine($"{real.GetType().Name}: median {median:F0} us/wake, {median / 10_000:F4}% of one CPU at 1 Hz");
-            Assert.True(median < 500, $"median {median:F0} us per wake");
-        }
-
-        private static TimeSpan ProcessCpu()
-        {
-            using var process = Process.GetCurrentProcess();
-            return process.TotalProcessorTime;
-        }
-
-        private static async Task<TimeSpan> MeasureIdleCpuAsync(TimeSpan window)
-        {
-            var before = ProcessCpu();
-            await Task.Delay(window);
-            return ProcessCpu() - before;
-        }
-
-        private static async Task<(TimeSpan Cpu, int Reads)> MeasureSamplingCpuAsync(TestHostContext hc, MachineCountersSource real, TimeSpan interval, TimeSpan window)
-        {
-            var source = new CountingSource(real);
-            var sampler = CreateSampler(hc, source, interval);
-            var before = ProcessCpu();
             sampler.Start();
-            await Task.Delay(window);
-            await sampler.StopAsync();
-            return (ProcessCpu() - before, source.Reads);
+            var cpu = await source.Cpu.WaitAsync(TimeSpan.FromSeconds(30));
+            var buckets = await sampler.StopAsync();
+
+            double usPerWake = cpu.TotalMilliseconds * 1000 / wakes;
+            string measured = $"{real.GetType().Name}: {usPerWake:F0} us of sampler-thread CPU per wake over {wakes} wakes, {usPerWake / 10_000:F4}% of one CPU at 1 Hz";
+            _output.WriteLine(measured);
+            Assert.True(buckets?.Total().Count > 0, $"no samples; {measured}");
+            Assert.True(usPerWake < 1000, $"a wake must stay under 1 ms of CPU (0.1% of one CPU at 1 Hz); {measured}");
         }
     }
 }

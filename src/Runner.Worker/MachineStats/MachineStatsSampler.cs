@@ -12,7 +12,6 @@ namespace GitHub.Runner.Worker.MachineStats
     {
         void Start();
 
-        // Null when sampling never started (no counters source for this OS) or did not stop in time.
         Task<MachineStatsBuckets> StopAsync();
     }
 
@@ -21,15 +20,12 @@ namespace GitHub.Runner.Worker.MachineStats
         internal const int MaxConsecutiveReadFailures = 5;
         internal static readonly TimeSpan DefaultStopTimeout = TimeSpan.FromSeconds(5);
 
+        private readonly MachineCountersSource _source;
         private readonly TimeSpan _interval;
         private readonly TimeSpan _stopTimeout;
-        private MachineCountersSource _source;
-        private MachineStatsBuckets _buckets;
-        private MachineCounters _prev;
-        private bool _hasPrev;
-        private bool _failed;
         private CancellationTokenSource _cts;
-        private TaskCompletionSource _loopExited;
+        private TaskCompletionSource<MachineStatsBuckets> _done;
+        private string _stopReason;
 
         public MachineStatsSampler()
             : this(null, TimeSpan.FromSeconds(1))
@@ -43,8 +39,6 @@ namespace GitHub.Runner.Worker.MachineStats
             _stopTimeout = stopTimeout ?? DefaultStopTimeout;
         }
 
-        // A server "false" is a kill switch. Otherwise the most specific setting wins: the workflow env,
-        // then the runner env. A server "true" is only the default.
         public static bool IsEnabled(bool? serverFlag, string workflowEnvValue, string runnerEnvValue)
         {
             if (serverFlag == false)
@@ -64,121 +58,98 @@ namespace GitHub.Runner.Worker.MachineStats
 
         public void Start()
         {
-            if (_loopExited != null)
+            if (_done != null)
             {
                 return;
             }
 
-            try
-            {
-                _source ??= MachineCountersSource.ForCurrentOS();
-            }
-            catch (Exception ex)
-            {
-                Trace.Info($"Machine stats unavailable: {ex.Message}");
-                return;
-            }
-
-            if (_source == null)
-            {
-                Trace.Info("Machine stats unavailable on this OS.");
-                return;
-            }
-
-            _buckets = new MachineStatsBuckets();
             _cts = new CancellationTokenSource();
-            _loopExited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            Capture();
-
-            // Blocks in the kernel between reads. A thread pool timer costs far more CPU per
-            // wake, because idle pool workers spin before they sleep.
+            _done = new TaskCompletionSource<MachineStatsBuckets>(TaskCreationOptions.RunContinuationsAsynchronously);
             var token = _cts.Token;
-            var thread = new Thread(() => SampleLoop(token));
-            thread.IsBackground = true;
-            thread.Name = "MachineStatsSampler";
+            var thread = new Thread(() => Run(token))
+            {
+                IsBackground = true,
+                Name = "MachineStatsSampler",
+            };
             thread.Start();
         }
 
         public async Task<MachineStatsBuckets> StopAsync()
         {
-            if (_loopExited == null)
+            var cts = _cts;
+            if (cts == null)
             {
                 return null;
             }
 
-            _cts.Cancel();
-            var exited = _loopExited.Task;
-            if (await Task.WhenAny(exited, Task.Delay(_stopTimeout)).ConfigureAwait(false) != exited)
+            _cts = null;
+            cts.Cancel();
+            MachineStatsBuckets buckets;
+            try
+            {
+                buckets = await _done.Task.WaitAsync(_stopTimeout).ConfigureAwait(false);
+            }
+            catch (TimeoutException)
             {
                 Trace.Info("Machine stats sampling did not stop in time.");
                 return null;
             }
 
-            _cts.Dispose();
-            _loopExited = null;
-
-            if (!_failed)
+            cts.Dispose();
+            if (_stopReason != null)
             {
-                Capture();
+                Trace.Info($"Machine stats sampling stopped early: {_stopReason}");
             }
-            return _buckets;
+            return buckets;
         }
 
-        private void SampleLoop(CancellationToken token)
+        private void Run(CancellationToken token)
         {
+            MachineStatsBuckets buckets = null;
             try
             {
+                var source = _source ?? MachineCountersSource.ForCurrentOS();
+                buckets = new MachineStatsBuckets { CpuCount = source.CpuCount };
+                var prev = default(MachineCounters);
+                bool hasPrev = false;
+
+                bool Capture()
+                {
+                    if (!source.TryRead(out var current))
+                    {
+                        return false;
+                    }
+
+                    if (hasPrev && MachineSample.TryDerive(in prev, in current, out var sample))
+                    {
+                        buckets.Add(in sample);
+                    }
+                    prev = current;
+                    hasPrev = true;
+                    return true;
+                }
+
                 int failures = 0;
-                while (!_failed && !token.WaitHandle.WaitOne(_interval))
+                do
                 {
                     failures = Capture() ? 0 : failures + 1;
                     if (failures >= MaxConsecutiveReadFailures)
                     {
-                        Trace.Info($"Machine stats sampling stopped after {failures} failed reads.");
-                        _failed = true;
+                        _stopReason = $"{failures} reads failed in a row";
+                        return;
                     }
                 }
+                while (!token.WaitHandle.WaitOne(_interval));
+
+                Capture();
             }
             catch (Exception ex)
             {
-                _failed = true;
-                try
-                {
-                    Trace.Info($"Machine stats sampling stopped: {ex.Message}");
-                }
-                catch
-                {
-                    // An exception that leaves a dedicated thread ends the worker process.
-                }
+                _stopReason = ex.Message;
             }
             finally
             {
-                _loopExited.TrySetResult();
-            }
-        }
-
-        private bool Capture()
-        {
-            try
-            {
-                if (!_source.TryRead(out var current))
-                {
-                    return false;
-                }
-
-                if (_hasPrev && MachineSample.TryDerive(in _prev, in current, out var sample))
-                {
-                    _buckets.Add(in sample);
-                }
-                _prev = current;
-                _hasPrev = true;
-                return true;
-            }
-            catch (Exception ex)
-            {
-                _failed = true;
-                Trace.Info($"Machine stats sampling stopped: {ex.Message}");
-                return false;
+                _done.TrySetResult(buckets);
             }
         }
 

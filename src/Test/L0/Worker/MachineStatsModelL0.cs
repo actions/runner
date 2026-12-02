@@ -29,13 +29,17 @@ namespace GitHub.Runner.Common.Tests.Worker
             };
         }
 
-        private static MachineSample Sample(int second, double cpu, ulong memUsed = 1UL << 30)
+        private static MachineSample Sample(double second, double cpu, ulong memUsed = 1UL << 30, double seconds = 1, double? psiCpu = null)
         {
             return new MachineSample
             {
                 StartUtc = T0.AddSeconds(second),
-                EndUtc = T0.AddSeconds(second + 1),
+                EndUtc = T0.AddSeconds(second + seconds),
+                Seconds = seconds,
                 CpuBusyPct = cpu,
+                PsiCpuPct = psiCpu,
+                PsiMemPct = psiCpu,
+                PsiIoPct = psiCpu,
                 MemTotalBytes = 16UL << 30,
                 MemUsedBytes = memUsed,
             };
@@ -51,9 +55,10 @@ namespace GitHub.Runner.Common.Tests.Worker
 
             Assert.True(MachineSample.TryDerive(in prev, in cur, out var s));
 
-            Assert.Equal(30.0, s.CpuBusyPct, 6);
-            Assert.Equal(10.0, s.CpuIoWaitPct, 6);
-            Assert.Equal(3.0, s.CpuStealPct, 6);
+            Assert.Equal(2.0, s.Seconds, 6);
+            Assert.Equal(100.0 * 300 / 1030, s.CpuBusyPct, 6);
+            Assert.Equal(100.0 * 100 / 1030, s.CpuIoWaitPct, 6);
+            Assert.Equal(100.0 * 30 / 1030, s.CpuStealPct, 6);
             Assert.Equal(4UL << 30, s.MemUsedBytes);
             Assert.Equal(16UL << 30, s.MemTotalBytes);
             Assert.Equal(1UL << 20, s.SwapUsedBytes);
@@ -141,6 +146,29 @@ namespace GitHub.Runner.Common.Tests.Worker
         [Fact]
         [Trait("Level", "L0")]
         [Trait("Category", "Worker")]
+        public void Buckets_AveragesWeighEachSampleByItsDuration()
+        {
+            var buckets = new MachineStatsBuckets(capacity: 2);
+            buckets.Add(Sample(0, 100, psiCpu: 50));
+            buckets.Add(Sample(1, 0, seconds: 0.5));
+            buckets.Add(Sample(1.5, 0, seconds: 0.1, psiCpu: 100));
+
+            var total = buckets.Total();
+
+            Assert.Equal(2, buckets.SamplesPerBucket);
+            Assert.Equal(3, total.Count);
+            Assert.Equal(1.6, total.Seconds, 6);
+            Assert.Equal(100.0 / 1.6, total.CpuBusyAvg, 6);
+            Assert.True(total.HasPsi);
+            Assert.Equal((50.0 + 10.0) / 1.1, total.PsiCpuAvg, 6);
+            Assert.Equal((50.0 + 10.0) / 1.1, total.PsiIoAvg, 6);
+            Assert.False(new MachineStatsBuckets().Total().HasPsi);
+            Assert.Equal(0, new MachineStatsBuckets().Total().CpuBusyAvg);
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Worker")]
         public void Buckets_OverflowKeepsCountAveragePeakAndBound()
         {
             var buckets = new MachineStatsBuckets(capacity: 8);
@@ -152,6 +180,7 @@ namespace GitHub.Runner.Common.Tests.Worker
             var total = buckets.Total();
 
             Assert.True(buckets.BucketCount <= 8, $"{buckets.BucketCount} buckets in use for capacity 8");
+            Assert.Equal(128, buckets.SamplesPerBucket);
             Assert.Equal(1000, total.Count);
             Assert.Equal(100.0, total.CpuBusyMax);
             Assert.Equal(50.05, total.CpuBusyAvg, 6);

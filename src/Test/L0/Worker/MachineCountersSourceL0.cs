@@ -40,14 +40,25 @@ namespace GitHub.Runner.Common.Tests.Worker
 
         private static ReadOnlySpan<byte> Ascii(string s) => Encoding.ASCII.GetBytes(s);
 
+        private static byte[] ManyCoreStat(int cpus)
+        {
+            var sb = new StringBuilder("cpu  309266767 1740645 74480511 3203229093 2697231 0 3065137 238551 0 0\n");
+            for (int i = 0; i < cpus; i++)
+            {
+                sb.Append($"cpu{i} 6962735 20208 373697 88669187 9810 0 27601 7219 0 0\n");
+            }
+            sb.Append("intr ").Append(string.Join(' ', Enumerable.Repeat("12345", 2000))).Append('\n');
+            return Encoding.ASCII.GetBytes(sb.ToString());
+        }
+
         [Fact]
         [Trait("Level", "L0")]
         [Trait("Category", "Worker")]
-        public void ParseStat_SumsBusyFieldsFromFirstLine()
+        public void ParseStat_SumsBusyFieldsFromFirstLineAndKeepsStealApart()
         {
             Assert.True(LinuxProcParser.TryParseStat(Ascii(Stat4), out ulong busy, out ulong idle, out ulong ioWait, out ulong steal));
 
-            Assert.Equal(17915576UL + 51389 + 3659622 + 0 + 202360 + 23406, busy);
+            Assert.Equal(17915576UL + 51389 + 3659622 + 0 + 202360, busy);
             Assert.Equal(201004617UL, idle);
             Assert.Equal(160132UL, ioWait);
             Assert.Equal(23406UL, steal);
@@ -58,18 +69,23 @@ namespace GitHub.Runner.Common.Tests.Worker
         [Trait("Category", "Worker")]
         public void ParseStat_ManyCoreFileOnlyNeedsTheHead()
         {
-            var sb = new StringBuilder("cpu  309266767 1740645 74480511 3203229093 2697231 0 3065137 238551 0 0\n");
-            for (int i = 0; i < 128; i++)
-            {
-                sb.Append($"cpu{i} 6962735 20208 373697 88669187 9810 0 27601 7219 0 0\n");
-            }
-            sb.Append("intr ").Append(string.Join(' ', Enumerable.Repeat("12345", 2000))).Append('\n');
-            byte[] head = Encoding.ASCII.GetBytes(sb.ToString()).AsSpan(0, 8192).ToArray();
+            byte[] head = ManyCoreStat(128).AsSpan(0, 8192).ToArray();
 
             Assert.True(LinuxProcParser.TryParseStat(head, out ulong busy, out ulong idle, out ulong ioWait, out _));
-            Assert.Equal(309266767UL + 1740645 + 74480511 + 0 + 3065137 + 238551, busy);
+            Assert.Equal(309266767UL + 1740645 + 74480511 + 0 + 3065137, busy);
             Assert.Equal(3203229093UL, idle);
             Assert.Equal(2697231UL, ioWait);
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Worker")]
+        public void CountCpus_CountsThePerCpuLines()
+        {
+            Assert.Equal(2, LinuxProcParser.CountCpus(Ascii(Stat4)));
+            Assert.Equal(128, LinuxProcParser.CountCpus(ManyCoreStat(128)));
+            Assert.Equal(0, LinuxProcParser.CountCpus(Ascii("cpu  1 2 3 4\n")));
+            Assert.Equal(0, LinuxProcParser.CountCpus(ReadOnlySpan<byte>.Empty));
         }
 
         [Fact]
@@ -141,7 +157,9 @@ namespace GitHub.Runner.Common.Tests.Worker
                 File.WriteAllText(Path.Combine(root, "stat"), Stat4);
                 File.WriteAllText(Path.Combine(root, "meminfo"), Meminfo);
 
-                Assert.True(new LinuxMachineCountersSource(root).TryRead(out var noPsi));
+                var source = new LinuxMachineCountersSource(root);
+                Assert.Equal(2, source.CpuCount);
+                Assert.True(source.TryRead(out var noPsi));
                 Assert.Equal(201004617UL, noPsi.CpuIdle);
                 Assert.Equal(16365432UL * 1024, noPsi.MemTotalBytes);
                 Assert.Null(noPsi.PsiCpuSomeUs);
@@ -153,13 +171,15 @@ namespace GitHub.Runner.Common.Tests.Worker
                 File.WriteAllText(Path.Combine(root, "pressure", "memory"), "some avg10=0.00 avg60=0.00 avg300=0.00 total=7\n");
                 File.WriteAllText(Path.Combine(root, "pressure", "io"), "some avg10=0.00 avg60=0.00 avg300=0.00 total=9\n");
 
-                Assert.True(new LinuxMachineCountersSource(root).TryRead(out var withPsi));
+                var withPressure = new LinuxMachineCountersSource(root);
+                Assert.True(withPressure.TryRead(out var withPsi));
                 Assert.Equal(123456789UL, withPsi.PsiCpuSomeUs);
                 Assert.Equal(7UL, withPsi.PsiMemSomeUs);
                 Assert.Equal(9UL, withPsi.PsiIoSomeUs);
 
                 File.Delete(Path.Combine(root, "stat"));
-                Assert.False(new LinuxMachineCountersSource(root).TryRead(out _));
+                Assert.False(withPressure.TryRead(out _));
+                Assert.ThrowsAny<IOException>(() => new LinuxMachineCountersSource(root));
             }
             finally
             {
@@ -173,11 +193,7 @@ namespace GitHub.Runner.Common.Tests.Worker
         public void RealSource_ReadIsCheapAndAllocatesLittle()
         {
             var source = MachineCountersSource.ForCurrentOS();
-            if (source == null)
-            {
-                _output.WriteLine($"No machine counters source for {Environment.OSVersion}; nothing to measure.");
-                return;
-            }
+            Assert.True(source.CpuCount > 0, $"{source.GetType().Name} found {source.CpuCount} CPUs");
 
             const int warmup = 10;
             const int reads = 200;
