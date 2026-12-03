@@ -3,7 +3,6 @@ using System.Buffers.Text;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
-using System.Text;
 
 namespace GitHub.Runner.Worker.MachineStats
 {
@@ -92,10 +91,10 @@ namespace GitHub.Runner.Worker.MachineStats
             return count;
         }
 
-        public static bool TryParseMeminfo(ReadOnlySpan<byte> text, out ulong totalBytes, out ulong usedBytes, out ulong? swapTotalBytes, out ulong? swapUsedBytes)
+        public static bool TryParseMeminfo(ReadOnlySpan<byte> text, out ulong totalBytes, out ulong usedBytes, out ulong? swapUsedBytes)
         {
             usedBytes = 0;
-            swapTotalBytes = swapUsedBytes = null;
+            swapUsedBytes = null;
             if (!TryFindKb(text, "MemTotal:"u8, out totalBytes) || !TryFindKb(text, "MemAvailable:"u8, out ulong available))
             {
                 return false;
@@ -104,7 +103,6 @@ namespace GitHub.Runner.Worker.MachineStats
             usedBytes = totalBytes > available ? totalBytes - available : 0;
             if (TryFindKb(text, "SwapTotal:"u8, out ulong swapTotal) && TryFindKb(text, "SwapFree:"u8, out ulong swapFree))
             {
-                swapTotalBytes = swapTotal;
                 swapUsedBytes = swapTotal > swapFree ? swapTotal - swapFree : 0;
             }
             return true;
@@ -156,6 +154,7 @@ namespace GitHub.Runner.Worker.MachineStats
         private readonly string _psiCpu;
         private readonly string _psiMem;
         private readonly string _psiIo;
+
         public LinuxMachineCountersSource(string procRoot = "/proc")
         {
             _stat = Path.Combine(procRoot, "stat");
@@ -178,7 +177,7 @@ namespace GitHub.Runner.Worker.MachineStats
                 long timestamp = Stopwatch.GetTimestamp();
                 var utc = DateTime.UtcNow;
                 if (!LinuxProcParser.TryParseStat(ReadHead(_stat), out ulong busy, out ulong idle, out ulong ioWait, out ulong steal) ||
-                    !LinuxProcParser.TryParseMeminfo(ReadHead(_meminfo), out ulong memTotal, out ulong memUsed, out ulong? swapTotal, out ulong? swapUsed))
+                    !LinuxProcParser.TryParseMeminfo(ReadHead(_meminfo), out ulong memTotal, out ulong memUsed, out ulong? swapUsed))
                 {
                     return false;
                 }
@@ -193,7 +192,6 @@ namespace GitHub.Runner.Worker.MachineStats
                     CpuSteal = steal,
                     MemTotalBytes = memTotal,
                     MemUsedBytes = memUsed,
-                    SwapTotalBytes = swapTotal,
                     SwapUsedBytes = swapUsed,
                     PsiCpuSomeUs = ReadPressure(_psiCpu),
                     PsiMemSomeUs = ReadPressure(_psiMem),
@@ -244,13 +242,10 @@ namespace GitHub.Runner.Worker.MachineStats
         {
             nuint len = sizeof(ulong);
             sysctlbyname("hw.memsize\0"u8.ToArray(), ref _memTotal, ref len, IntPtr.Zero, 0);
-            _pageSize = (ulong)ReadHostPageSize(name =>
-            {
-                int pageSize = 0;
-                nuint pageSizeLen = sizeof(int);
-                sysctlbyname(Encoding.ASCII.GetBytes(name + "\0"), ref pageSize, ref pageSizeLen, IntPtr.Zero, 0);
-                return pageSize;
-            });
+            int pageSize = 0;
+            len = sizeof(int);
+            sysctlbyname("vm.pagesize\0"u8.ToArray(), ref pageSize, ref len, IntPtr.Zero, 0);
+            _pageSize = (ulong)pageSize;
             int cpuCount = 0;
             len = sizeof(int);
             sysctlbyname("hw.logicalcpu\0"u8.ToArray(), ref cpuCount, ref len, IntPtr.Zero, 0);
@@ -258,8 +253,6 @@ namespace GitHub.Runner.Worker.MachineStats
         }
 
         public override int CpuCount { get; }
-
-        internal static int ReadHostPageSize(Func<string, int> readIntSysctl) => readIntSysctl("vm.pagesize");
 
         public override bool TryRead(out MachineCounters counters)
         {
@@ -302,7 +295,6 @@ namespace GitHub.Runner.Worker.MachineStats
                     CpuIdle = cpu.Idle,
                     MemTotalBytes = _memTotal,
                     MemUsedBytes = Math.Min(usedPages * _pageSize, _memTotal),
-                    SwapTotalBytes = hasSwap ? swap.Total : null,
                     SwapUsedBytes = hasSwap ? swap.Used : null,
                 };
                 return true;

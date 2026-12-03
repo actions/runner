@@ -85,7 +85,6 @@ namespace GitHub.Runner.Common.Tests.Worker
                     CpuIdle = (ulong)n * 100,
                     MemTotalBytes = 16UL << 30,
                     MemUsedBytes = n == 1 ? 8UL << 30 : 2UL << 30,
-                    SwapTotalBytes = 4UL << 30,
                     SwapUsedBytes = n == 1 ? 1UL << 30 : 10UL << 20,
                 };
                 return true;

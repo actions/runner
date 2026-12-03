@@ -1202,7 +1202,6 @@ namespace GitHub.Runner.Worker
                     buckets,
                     jobContext.Global.StepsResult,
                     HostContext.SecretMasker,
-                    MachineStatsSampler.IsInContainer(),
                     hasIoWait: OperatingSystem.IsLinux());
                 if (lines.Count == 0)
                 {

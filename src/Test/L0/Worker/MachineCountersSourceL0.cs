@@ -108,11 +108,10 @@ namespace GitHub.Runner.Common.Tests.Worker
         [Trait("Category", "Worker")]
         public void ParseMeminfo_ConvertsKbAndDerivesUsed()
         {
-            Assert.True(LinuxProcParser.TryParseMeminfo(Ascii(Meminfo), out ulong total, out ulong used, out ulong? swapTotal, out ulong? swapUsed));
+            Assert.True(LinuxProcParser.TryParseMeminfo(Ascii(Meminfo), out ulong total, out ulong used, out ulong? swapUsed));
 
             Assert.Equal(16365432UL * 1024, total);
             Assert.Equal((16365432UL - 7841301) * 1024, used);
-            Assert.Equal(4194300UL * 1024, swapTotal);
             Assert.Equal((4194300UL - 1001688) * 1024, swapUsed);
         }
 
@@ -121,16 +120,14 @@ namespace GitHub.Runner.Common.Tests.Worker
         [Trait("Category", "Worker")]
         public void ParseMeminfo_SwapOffAndMissingFields()
         {
-            Assert.True(LinuxProcParser.TryParseMeminfo(Ascii("MemTotal: 1000 kB\nMemAvailable: 400 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n"), out _, out ulong used, out ulong? swapTotal, out ulong? swapUsed));
+            Assert.True(LinuxProcParser.TryParseMeminfo(Ascii("MemTotal: 1000 kB\nMemAvailable: 400 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n"), out _, out ulong used, out ulong? swapUsed));
             Assert.Equal(600UL * 1024, used);
-            Assert.Equal(0UL, swapTotal);
             Assert.Equal(0UL, swapUsed);
 
-            Assert.True(LinuxProcParser.TryParseMeminfo(Ascii("MemTotal: 1000 kB\nMemAvailable: 400 kB\n"), out _, out _, out swapTotal, out swapUsed));
-            Assert.Null(swapTotal);
+            Assert.True(LinuxProcParser.TryParseMeminfo(Ascii("MemTotal: 1000 kB\nMemAvailable: 400 kB\n"), out _, out _, out swapUsed));
             Assert.Null(swapUsed);
 
-            Assert.False(LinuxProcParser.TryParseMeminfo(Ascii("MemTotal: 1000 kB\nMemFree: 400 kB\n"), out _, out _, out _, out _));
+            Assert.False(LinuxProcParser.TryParseMeminfo(Ascii("MemTotal: 1000 kB\nMemFree: 400 kB\n"), out _, out _, out _));
         }
 
         [Fact]
@@ -211,22 +208,6 @@ namespace GitHub.Runner.Common.Tests.Worker
         {
             Assert.Equal(ok, WindowsMachineCountersSource.TryBusyTicks(idle, kernelIncludingIdle, user, out ulong actual));
             Assert.Equal(busy, actual);
-        }
-
-        [Fact]
-        [Trait("Level", "L0")]
-        [Trait("Category", "Worker")]
-        public void MacPageSize_UsesKernelPageSizeForHostVmStats()
-        {
-            string requested = null;
-            int pageSize = MacMachineCountersSource.ReadHostPageSize(name =>
-            {
-                requested = name;
-                return name == "vm.pagesize" ? 16_384 : 4_096;
-            });
-
-            Assert.Equal("vm.pagesize", requested);
-            Assert.Equal(16_384, pageSize);
         }
 
         [Fact]

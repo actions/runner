@@ -13,7 +13,6 @@ namespace GitHub.Runner.Worker.MachineStats
         public ulong CpuSteal { get; init; }
         public ulong MemTotalBytes { get; init; }
         public ulong MemUsedBytes { get; init; }
-        public ulong? SwapTotalBytes { get; init; }
         public ulong? SwapUsedBytes { get; init; }
         public ulong? PsiCpuSomeUs { get; init; }
         public ulong? PsiMemSomeUs { get; init; }
@@ -24,7 +23,6 @@ namespace GitHub.Runner.Worker.MachineStats
     {
         public DateTime StartUtc { get; init; }
         public DateTime EndUtc { get; init; }
-        public DateTime MemoryUtc { get; init; }
         public double Seconds { get; init; }
         public double CpuTotalTicks { get; init; }
         public double CpuBusyTicks { get; init; }
@@ -40,7 +38,7 @@ namespace GitHub.Runner.Worker.MachineStats
         public double? PsiMemPct { get; init; }
         public double? PsiIoPct { get; init; }
 
-        internal static bool TryDerive(in MachineCounters prev, in MachineCounters cur, out MachineSample sample)
+        internal static MachineSample Derive(in MachineCounters prev, in MachineCounters cur)
         {
             long elapsedTicks = cur.TimestampTicks - prev.TimestampTicks;
             double seconds = elapsedTicks > 0 ? (double)elapsedTicks / Stopwatch.Frequency : 0;
@@ -57,11 +55,10 @@ namespace GitHub.Runner.Worker.MachineStats
                 : 0;
             validCpu &= total > 0;
 
-            sample = new MachineSample
+            return new MachineSample
             {
                 StartUtc = prev.UtcTime,
                 EndUtc = cur.UtcTime,
-                MemoryUtc = cur.UtcTime,
                 Seconds = seconds,
                 CpuTotalTicks = validCpu ? total : 0,
                 CpuBusyTicks = validCpu ? busy : 0,
@@ -74,7 +71,6 @@ namespace GitHub.Runner.Worker.MachineStats
                 PsiMemPct = elapsedTicks > 0 ? StallPct(prev.PsiMemSomeUs, cur.PsiMemSomeUs, elapsedUs) : null,
                 PsiIoPct = elapsedTicks > 0 ? StallPct(prev.PsiIoSomeUs, cur.PsiIoSomeUs, elapsedUs) : null,
             };
-            return validCpu;
         }
 
         internal static MachineSample Snapshot(in MachineCounters current)
@@ -83,7 +79,6 @@ namespace GitHub.Runner.Worker.MachineStats
             {
                 StartUtc = current.UtcTime,
                 EndUtc = current.UtcTime,
-                MemoryUtc = current.UtcTime,
                 MemTotalBytes = current.MemTotalBytes,
                 MemUsedBytes = current.MemUsedBytes,
                 SwapUsedBytes = current.SwapUsedBytes,
@@ -106,7 +101,6 @@ namespace GitHub.Runner.Worker.MachineStats
         public int Count;
         public int MemoryCount;
         public int PsiCount;
-        public double Seconds;
         public DateTime FirstUtc;
         public DateTime LastUtc;
         public DateTime CpuFirstUtc;
@@ -155,7 +149,7 @@ namespace GitHub.Runner.Worker.MachineStats
             if (firstMemorySample || s.MemUsedBytes >= MemUsedMax)
             {
                 MemUsedMax = s.MemUsedBytes;
-                MemUsedMaxUtc = s.MemoryUtc;
+                MemUsedMaxUtc = s.EndUtc;
             }
             if (s.SwapUsedBytes is ulong swap)
             {
@@ -173,7 +167,6 @@ namespace GitHub.Runner.Worker.MachineStats
                     CpuLastUtc = s.EndUtc;
                 }
                 Count++;
-                Seconds += s.Seconds;
                 CpuTotalTicks += s.CpuTotalTicks;
                 CpuBusyTicks += s.CpuBusyTicks;
                 CpuBusyMax = Math.Max(CpuBusyMax, s.CpuBusyPct);
@@ -229,7 +222,6 @@ namespace GitHub.Runner.Worker.MachineStats
                     CpuLastUtc = o.CpuLastUtc;
                 }
                 Count += o.Count;
-                Seconds += o.Seconds;
                 CpuTotalTicks += o.CpuTotalTicks;
                 CpuBusyTicks += o.CpuBusyTicks;
                 CpuBusyMax = Math.Max(CpuBusyMax, o.CpuBusyMax);

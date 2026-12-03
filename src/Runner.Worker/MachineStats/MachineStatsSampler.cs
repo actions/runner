@@ -1,5 +1,4 @@
 ﻿using System;
-using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using GitHub.Runner.Common;
@@ -47,13 +46,6 @@ namespace GitHub.Runner.Worker.MachineStats
             }
 
             return ParseBoolean(workflowEnvValue) ?? ParseBoolean(runnerEnvValue) ?? serverFlag ?? false;
-        }
-
-        public static bool IsInContainer()
-        {
-            return File.Exists("/.dockerenv")
-                || File.Exists("/run/.containerenv")
-                || !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("KUBERNETES_SERVICE_HOST"));
         }
 
         public void Start()
@@ -125,16 +117,10 @@ namespace GitHub.Runner.Worker.MachineStats
                         return false;
                     }
 
-                    if (hasPrev)
-                    {
-                        MachineSample.TryDerive(in prev, in current, out var sample);
-                        buckets.Add(in sample);
-                    }
-                    else
-                    {
-                        var sample = MachineSample.Snapshot(in current);
-                        buckets.Add(in sample);
-                    }
+                    var sample = hasPrev
+                        ? MachineSample.Derive(in prev, in current)
+                        : MachineSample.Snapshot(in current);
+                    buckets.Add(in sample);
                     prev = current;
                     hasPrev = true;
                     return true;

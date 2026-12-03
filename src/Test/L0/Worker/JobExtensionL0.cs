@@ -1127,7 +1127,6 @@ namespace GitHub.Runner.Common.Tests.Worker
             {
                 StartUtc = now.AddSeconds(-1),
                 EndUtc = now,
-                MemoryUtc = now,
                 Seconds = 1,
                 CpuTotalTicks = 100,
                 CpuBusyTicks = 42,

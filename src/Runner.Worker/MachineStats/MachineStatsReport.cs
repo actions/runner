@@ -17,7 +17,7 @@ namespace GitHub.Runner.Worker.MachineStats
         private const string StepMarkers = "123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
         private const string AxisPad = "      ";
 
-        public static IReadOnlyList<string> Format(MachineStatsBuckets buckets, IEnumerable<StepResult> steps, ISecretMasker secretMasker, bool inContainer, bool hasIoWait)
+        public static IReadOnlyList<string> Format(MachineStatsBuckets buckets, IEnumerable<StepResult> steps, ISecretMasker secretMasker, bool hasIoWait)
         {
             var lines = new List<string>();
             if (buckets == null)
@@ -53,8 +53,6 @@ namespace GitHub.Runner.Worker.MachineStats
                 ? "Scope: CPU covers the sampler thread's processor group; memory is host-wide; numbers may include other workloads"
                 : buckets.UsesLinuxProcView
                     ? "Scope: Linux counters use the /proc view visible to the runner; numbers may include other workloads"
-                : inContainer
-                    ? "Scope: the runner is in a container; metrics use the OS view visible to the runner; numbers may include other workloads"
                     : "Scope: host-wide (all processes on this machine)");
 
             var timedSteps = (steps ?? Enumerable.Empty<StepResult>())

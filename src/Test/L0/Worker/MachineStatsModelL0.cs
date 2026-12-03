@@ -21,7 +21,6 @@ namespace GitHub.Runner.Common.Tests.Worker
                 CpuSteal = steal,
                 MemTotalBytes = 16UL << 30,
                 MemUsedBytes = memUsed,
-                SwapTotalBytes = 2UL << 30,
                 SwapUsedBytes = swapUsed,
                 PsiCpuSomeUs = psiCpu,
                 PsiMemSomeUs = psiMem,
@@ -35,7 +34,6 @@ namespace GitHub.Runner.Common.Tests.Worker
             {
                 StartUtc = T0.AddSeconds(second),
                 EndUtc = T0.AddSeconds(second + seconds),
-                MemoryUtc = T0.AddSeconds(second + seconds),
                 Seconds = seconds,
                 CpuTotalTicks = 100 * seconds,
                 CpuBusyTicks = cpu * seconds,
@@ -50,12 +48,12 @@ namespace GitHub.Runner.Common.Tests.Worker
         [Fact]
         [Trait("Level", "L0")]
         [Trait("Category", "Worker")]
-        public void TryDerive_ComputesPercentagesFromDeltas()
+        public void Derive_ComputesPercentagesFromDeltas()
         {
             var prev = Counters(10, busy: 1000, idle: 5000, ioWait: 100, steal: 10, psiCpu: 1_000_000, psiMem: 0, psiIo: 50);
             var cur = Counters(12, busy: 1300, idle: 5600, ioWait: 200, steal: 40, psiCpu: 1_500_000, psiMem: 0, psiIo: 50 + 2_000_000);
 
-            Assert.True(MachineSample.TryDerive(in prev, in cur, out var s));
+            var s = MachineSample.Derive(in prev, in cur);
 
             Assert.Equal(2.0, s.Seconds, 6);
             Assert.Equal(100.0 * 300 / 1030, s.CpuBusyPct, 6);
@@ -74,9 +72,9 @@ namespace GitHub.Runner.Common.Tests.Worker
         [Fact]
         [Trait("Level", "L0")]
         [Trait("Category", "Worker")]
-        public void TryDerive_NoPsiGivesNullPressure()
+        public void Derive_NoPsiGivesNullPressure()
         {
-            Assert.True(MachineSample.TryDerive(Counters(0, 0, 0), Counters(1, 10, 90), out var s));
+            var s = MachineSample.Derive(Counters(0, 0, 0), Counters(1, 10, 90));
             Assert.Null(s.PsiCpuPct);
             Assert.Null(s.PsiMemPct);
             Assert.Null(s.PsiIoPct);
@@ -85,11 +83,11 @@ namespace GitHub.Runner.Common.Tests.Worker
         [Fact]
         [Trait("Level", "L0")]
         [Trait("Category", "Worker")]
-        public void TryDerive_RejectsZeroCpuDeltaAndNonPositiveElapsed()
+        public void Derive_ZeroCpuDeltaOrNonPositiveElapsedDropsCpu()
         {
-            Assert.False(MachineSample.TryDerive(Counters(0, 100, 100), Counters(1, 100, 100), out _));
-            Assert.False(MachineSample.TryDerive(Counters(1, 100, 100), Counters(1, 200, 200), out _));
-            Assert.False(MachineSample.TryDerive(Counters(2, 100, 100), Counters(1, 200, 200), out _));
+            Assert.Equal(0, MachineSample.Derive(Counters(0, 100, 100), Counters(1, 100, 100)).CpuTotalTicks);
+            Assert.Equal(0, MachineSample.Derive(Counters(1, 100, 100), Counters(1, 200, 200)).CpuTotalTicks);
+            Assert.Equal(0, MachineSample.Derive(Counters(2, 100, 100), Counters(1, 200, 200)).CpuTotalTicks);
         }
 
         [Theory]
@@ -98,7 +96,7 @@ namespace GitHub.Runner.Common.Tests.Worker
         [InlineData("busy")]
         [InlineData("idle")]
         [InlineData("steal")]
-        public void TryDerive_RejectsCpuCounterGoingBackwards(string counter)
+        public void Derive_CpuCounterGoingBackwardsDropsCpu(string counter)
         {
             var prev = Counters(0, busy: 1000, idle: 1000, steal: 100);
             var cur = Counters(1,
@@ -106,18 +104,18 @@ namespace GitHub.Runner.Common.Tests.Worker
                 idle: counter == "idle" ? 999UL : 2000,
                 steal: counter == "steal" ? 99UL : 200);
 
-            Assert.False(MachineSample.TryDerive(in prev, in cur, out _));
+            Assert.Equal(0, MachineSample.Derive(in prev, in cur).CpuTotalTicks);
         }
 
         [Fact]
         [Trait("Level", "L0")]
         [Trait("Category", "Worker")]
-        public void TryDerive_PressureGoingBackwardsDropsOnlyThePressure()
+        public void Derive_PressureGoingBackwardsDropsOnlyThePressure()
         {
             var prev = Counters(0, busy: 1000, idle: 1000, psiCpu: 1000, psiMem: 1000, psiIo: 1000);
             var cur = Counters(1, busy: 1250, idle: 1750, psiCpu: 501_000, psiMem: 999, psiIo: 1000);
 
-            Assert.True(MachineSample.TryDerive(in prev, in cur, out var s));
+            var s = MachineSample.Derive(in prev, in cur);
             Assert.Equal(25.0, s.CpuBusyPct, 6);
             Assert.Equal(4UL << 30, s.MemUsedBytes);
             Assert.Equal(50.0, s.PsiCpuPct.Value, 3);
@@ -135,12 +133,13 @@ namespace GitHub.Runner.Common.Tests.Worker
         [Fact]
         [Trait("Level", "L0")]
         [Trait("Category", "Worker")]
-        public void TryDerive_PressureAndMemorySurviveInvalidCpuDelta()
+        public void Derive_PressureAndMemorySurviveInvalidCpuDelta()
         {
             var prev = Counters(0, busy: 100, idle: 100, psiCpu: 0, psiMem: 0, psiIo: 0);
             var cur = Counters(1, busy: 99, idle: 200, psiCpu: 500_000, psiMem: 250_000, psiIo: 100_000, memUsed: 8UL << 30, swapUsed: 2UL << 30);
 
-            Assert.False(MachineSample.TryDerive(in prev, in cur, out var sample));
+            var sample = MachineSample.Derive(in prev, in cur);
+            Assert.Equal(0, sample.CpuTotalTicks);
             Assert.Equal<double?>(50.0, sample.PsiCpuPct);
 
             var buckets = new MachineStatsBuckets();
@@ -158,9 +157,9 @@ namespace GitHub.Runner.Common.Tests.Worker
         [Fact]
         [Trait("Level", "L0")]
         [Trait("Category", "Worker")]
-        public void TryDerive_IoWaitDecreaseCountsAsZeroIoWait()
+        public void Derive_IoWaitDecreaseCountsAsZeroIoWait()
         {
-            Assert.True(MachineSample.TryDerive(Counters(0, 100, 100, ioWait: 50), Counters(1, 150, 250, ioWait: 40), out var s));
+            var s = MachineSample.Derive(Counters(0, 100, 100, ioWait: 50), Counters(1, 150, 250, ioWait: 40));
             Assert.Equal(0.0, s.CpuIoWaitPct);
             Assert.Equal(25.0, s.CpuBusyPct, 6);
         }
@@ -199,7 +198,6 @@ namespace GitHub.Runner.Common.Tests.Worker
 
             Assert.Equal(2, buckets.SamplesPerBucket);
             Assert.Equal(3, total.Count);
-            Assert.Equal(1.6, total.Seconds, 6);
             Assert.Equal(100.0 / 1.6, total.CpuBusyAvg, 6);
             Assert.True(total.HasPsi);
             Assert.Equal((50.0 + 10.0) / 1.1, total.PsiCpuAvg, 6);
@@ -219,9 +217,9 @@ namespace GitHub.Runner.Common.Tests.Worker
             var busy = Counters(1, 100, 0, psiCpu: 500_000, psiMem: 0, psiIo: 0);
             var idle = Counters(1.5, 100, 50);
             var final = Counters(1.5 + lastSeconds, 100, 55, ioWait: 3, steal: 2);
-            Assert.True(MachineSample.TryDerive(baseline, busy, out var first));
-            Assert.True(MachineSample.TryDerive(busy, idle, out var second));
-            Assert.True(MachineSample.TryDerive(idle, final, out var last));
+            var first = MachineSample.Derive(baseline, busy);
+            var second = MachineSample.Derive(busy, idle);
+            var last = MachineSample.Derive(idle, final);
             var buckets = new MachineStatsBuckets(capacity: 2);
             buckets.Add(first);
             buckets.Add(second);
@@ -232,7 +230,6 @@ namespace GitHub.Runner.Common.Tests.Worker
 
             Assert.Equal(2, buckets.SamplesPerBucket);
             Assert.Equal(3, total.Count);
-            Assert.Equal(1.5 + lastSeconds, total.Seconds, 6);
             Assert.Equal(100.0 * 100 / 160, total.CpuBusyAvg, 6);
             Assert.Equal(100.0 * 3 / 160, total.CpuIoWaitAvg, 6);
             Assert.Equal(100.0 * 2 / 160, total.CpuStealAvg, 6);
@@ -248,8 +245,8 @@ namespace GitHub.Runner.Common.Tests.Worker
             var baseline = Counters(0, 0, 0);
             var busy = Counters(1, 100, 0);
             var idle = Counters(1.1, 100, 10);
-            Assert.True(MachineSample.TryDerive(baseline, busy, out var first));
-            Assert.True(MachineSample.TryDerive(busy, idle, out var last));
+            var first = MachineSample.Derive(baseline, busy);
+            var last = MachineSample.Derive(busy, idle);
             var buckets = new MachineStatsBuckets();
             buckets.Add(first);
             buckets.Add(last);
@@ -291,7 +288,6 @@ namespace GitHub.Runner.Common.Tests.Worker
                 {
                     StartUtc = T0.AddSeconds(i),
                     EndUtc = T0.AddSeconds(i),
-                    MemoryUtc = T0.AddSeconds(i),
                     MemTotalBytes = 1000,
                     MemUsedBytes = (ulong)i,
                     SwapUsedBytes = (ulong)i,
