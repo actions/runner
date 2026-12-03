@@ -158,7 +158,7 @@ then
                 # See the libatomic comment in the Debian branch above.
                 dnf install -y libatomic || print_libatomic_warningmessage libatomic
             else
-                echo "Can not find 'dnf'"
+                echo "Cannot find 'dnf'"
                 print_errormessage
                 exit 1
             fi
@@ -177,7 +177,7 @@ then
                 # See the libatomic comment in the Debian branch above.
                 yum install -y libatomic || print_libatomic_warningmessage libatomic
             else
-                echo "Can not find 'yum'"
+                echo "Cannot find 'yum'"
                 print_errormessage
                 exit 1
             fi
@@ -204,7 +204,7 @@ then
                 # See the libatomic comment in the Debian branch above.
                 zypper -n install libatomic1 || print_libatomic_warningmessage libatomic1
             else
-                echo "Can not find 'zypper'"
+                echo "Cannot find 'zypper'"
                 print_errormessage
                 exit 1
             fi
@@ -235,7 +235,7 @@ then
                 exit 1
             fi
         else
-            echo "Can not find 'yum'"
+            echo "Cannot find 'yum'"
             print_rhel6errormessage
             exit 1
         fi
