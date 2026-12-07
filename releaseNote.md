@@ -65,6 +65,7 @@
 * Bump @typescript-eslint/eslint-plugin from 8.73.0 to 8.74.0 in /src/Misc/expressionFunc/hashFiles by @dependabot[bot] in https://github.com/actions/runner/pull/4892
 * Bump github/codeql-action from 4.39.4 to 4.39.5 by @dependabot[bot] in https://github.com/actions/runner/pull/4896
 * Bump @typescript-eslint/parser from 8.73.0 to 8.74.0 in /src/Misc/expressionFunc/hashFiles by @dependabot[bot] in https://github.com/actions/runner/pull/4893
+* chore: update Node versions by @github-actions[bot] in https://github.com/actions/runner/pull/4914
 
 
 **Full Changelog**: https://github.com/actions/runner/compare/v2.338.2...v2.339.0
