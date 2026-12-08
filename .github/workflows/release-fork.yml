@@ -3,11 +3,13 @@ name: Runner CD
 on:
   workflow_dispatch:
   schedule:
-    - cron: '0 0 * * 0' # Every Sunday at midnight UTC
+    - cron: '0 0 * * *' # Daily at midnight UTC
 
 jobs:
   merge-upstream:
     runs-on: ubuntu-latest
+    outputs:
+      image_changed: ${{ steps.merge.outputs.image_changed }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
@@ -16,12 +18,14 @@ jobs:
           token: ${{ secrets.GH_TOKEN }}
 
       - name: Merge upstream
+        id: merge
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
           git remote add upstream https://github.com/actions/runner
           git fetch upstream
+          before=$(git rev-parse HEAD)
           if ! git merge --no-edit upstream/main; then
             # The fork deletes upstream's own CI/CD workflows and ships its own.
             # Git re-raises a modify/delete conflict every time upstream edits one
@@ -37,6 +41,12 @@ jobs:
             git commit --no-edit
           fi
           git push origin main
+
+          # Upstream fixes the image (e.g. adds a system package) without cutting a
+          # runner release, so republish the image whenever the merge touched it.
+          if ! git diff --quiet "$before" HEAD -- images/; then
+            echo "image_changed=true" >> "$GITHUB_OUTPUT"
+          fi
 
   check:
     needs: merge-upstream
@@ -320,7 +330,14 @@ jobs:
           asset_content_type: application/octet-stream
 
   publish-image:
-    needs: [release, check]
+    needs: [merge-upstream, check, release]
+    # Publish after a new release, or rebuild the current release's image when
+    # only the image changed. A skipped release must not hide a failed build.
+    if: >-
+      !cancelled() && needs.check.result == 'success' && (
+        needs.release.result == 'success' ||
+        (needs.check.outputs.should_release == 'false' && needs.merge-upstream.outputs.image_changed == 'true')
+      )
     runs-on: ubuntu-latest
     permissions:
       contents: read
