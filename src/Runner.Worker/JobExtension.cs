@@ -18,6 +18,7 @@ using GitHub.Runner.Common;
 using GitHub.Runner.Common.Util;
 using GitHub.Runner.Sdk;
 using GitHub.Runner.Worker.Dap;
+using GitHub.Runner.Worker.MachineStats;
 using GitHub.Services.Common;
 using Newtonsoft.Json;
 using Pipelines = GitHub.DistributedTask.Pipelines;
@@ -56,6 +57,7 @@ namespace GitHub.Runner.Worker
         private CancellationTokenSource _brokerWebSocketProbeToken = new();
         private Task<BrokerWebSocketProbeResult> _brokerWebSocketProbeTask = null;
         private IDapDebugger _dapDebugger;
+        private IMachineStatsSampler _machineStatsSampler;
 
         // Download all required actions.
         // Make sure all condition inputs are valid.
@@ -245,6 +247,15 @@ namespace GitHub.Runner.Worker
                             context.Global.EnvironmentVariables[pair.Key] = pair.Value ?? string.Empty;
                             context.SetEnvContext(pair.Key, pair.Value ?? string.Empty);
                         }
+                    }
+
+                    jobContext.Global.EnvironmentVariables.TryGetValue(Constants.Variables.Actions.MachineStats, out var machineStatsWorkflowEnv);
+                    if (MachineStatsSampler.IsEnabled(
+                        jobContext.Global.Variables.GetBoolean(Constants.Runner.Features.MachineStats),
+                        machineStatsWorkflowEnv,
+                        Environment.GetEnvironmentVariable(Constants.Variables.Actions.MachineStats)))
+                    {
+                        StartMachineStats();
                     }
 
                     // Evaluate the job container
@@ -732,6 +743,19 @@ namespace GitHub.Runner.Worker
                         _dapDebugger = null;
                     }
 
+                    if (!initSucceeded && _machineStatsSampler != null)
+                    {
+                        try
+                        {
+                            await _machineStatsSampler.StopAsync();
+                        }
+                        catch (Exception ex)
+                        {
+                            Trace.Warning($"Machine stats cleanup during failed init: {ex.Message}");
+                        }
+                        _machineStatsSampler = null;
+                    }
+
                     context.Debug("Finishing: Set up job");
                     context.Complete();
                 }
@@ -769,6 +793,11 @@ namespace GitHub.Runner.Worker
         {
             Trace.Entering();
             ArgUtil.NotNull(jobContext, nameof(jobContext));
+
+            if (_machineStatsSampler != null)
+            {
+                await ReportMachineStatsAsync(jobContext);
+            }
 
             // create a new timeline record node for 'Finalize job'
             IExecutionContext context = jobContext.CreateChild(Guid.NewGuid(), "Complete job", $"{nameof(JobExtension)}_Final", null, null, ActionRunStage.Post);
@@ -1147,6 +1176,63 @@ namespace GitHub.Runner.Worker
             }
 
             return result;
+        }
+
+        private void StartMachineStats()
+        {
+            try
+            {
+                var sampler = HostContext.GetService<IMachineStatsSampler>();
+                sampler.Start();
+                _machineStatsSampler = sampler;
+            }
+            catch (Exception ex)
+            {
+                Trace.Info("Failed to start machine stats sampling.");
+                Trace.Error(ex);
+            }
+        }
+
+        private async Task ReportMachineStatsAsync(IExecutionContext jobContext)
+        {
+            try
+            {
+                var buckets = await _machineStatsSampler.StopAsync();
+                var lines = MachineStatsReport.Format(
+                    buckets,
+                    jobContext.Global.StepsResult,
+                    HostContext.SecretMasker,
+                    hasIoWait: OperatingSystem.IsLinux());
+                if (lines.Count == 0)
+                {
+                    return;
+                }
+
+                var context = jobContext.CreateChild(Guid.NewGuid(), "Machine stats", $"{nameof(JobExtension)}_MachineStats", null, null, ActionRunStage.Post);
+                context.StepTelemetry.Type = "runner";
+                context.StepTelemetry.Action = "machine_stats";
+                context.Start();
+                try
+                {
+                    foreach (var line in lines)
+                    {
+                        context.Output(line);
+                    }
+                }
+                finally
+                {
+                    context.Complete();
+                }
+            }
+            catch (Exception ex)
+            {
+                Trace.Info("Failed to report machine stats.");
+                Trace.Error(ex);
+            }
+            finally
+            {
+                _machineStatsSampler = null;
+            }
         }
 
         private async Task CheckDiskSpaceAsync(IExecutionContext context, CancellationToken token)
