@@ -75,6 +75,7 @@
 * Bump System.ServiceProcess.ServiceController from 11.0.0 to 11.0.1 by @dependabot[bot] in https://github.com/actions/runner/pull/4922
 * chore: update Node versions by @github-actions[bot] in https://github.com/actions/runner/pull/4925
 * Migrate hashFiles to ESLint 10 by @dependabot[bot] in https://github.com/actions/runner/pull/4624
+* Bump System.Text.Json from 10.0.9 to 10.0.16 by @dependabot[bot] in https://github.com/actions/runner/pull/4927
 
 
 **Full Changelog**: https://github.com/actions/runner/compare/v2.338.2...v2.339.0
