@@ -68,6 +68,14 @@
 * chore: update Node versions by @github-actions[bot] in https://github.com/actions/runner/pull/4914
 * Bump xunit.runner.visualstudio from 4.0.1 to 4.0.2 by @dependabot[bot] in https://github.com/actions/runner/pull/4913
 * Bump glob and eslint in /src/Misc/expressionFunc/hashFiles by @dependabot[bot] in https://github.com/actions/runner/pull/4912
+* Bump System.Formats.Asn1 and System.Security.Cryptography.Pkcs by @dependabot[bot] in https://github.com/actions/runner/pull/4920
+* Bump System.Threading.Channels from 11.0.0 to 11.0.1 by @dependabot[bot] in https://github.com/actions/runner/pull/4924
+* Bump System.Text.Encoding.CodePages from 11.0.0 to 11.0.1 by @dependabot[bot] in https://github.com/actions/runner/pull/4923
+* Bump System.Security.Cryptography.ProtectedData from 11.0.0 to 11.0.1 by @dependabot[bot] in https://github.com/actions/runner/pull/4921
+* Bump System.ServiceProcess.ServiceController from 11.0.0 to 11.0.1 by @dependabot[bot] in https://github.com/actions/runner/pull/4922
+* chore: update Node versions by @github-actions[bot] in https://github.com/actions/runner/pull/4925
+* Migrate hashFiles to ESLint 10 by @dependabot[bot] in https://github.com/actions/runner/pull/4624
+* Bump System.Text.Json from 10.0.9 to 10.0.16 by @dependabot[bot] in https://github.com/actions/runner/pull/4927
 
 
 **Full Changelog**: https://github.com/actions/runner/compare/v2.338.2...v2.339.0
