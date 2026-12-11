@@ -18,20 +18,39 @@ permissions:
   contents: read
 
 jobs:
+  hashfiles:
+    strategy:
+      matrix:
+        node: ['22.22.1', '24']
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: src/Misc/expressionFunc/hashFiles
+    env:
+      HUSKY: '0'
+    steps:
+    - uses: actions/checkout@v7
+
+    - uses: actions/setup-node@v7
+      with:
+        node-version: ${{ matrix.node }}
+        cache: npm
+        cache-dependency-path: src/Misc/expressionFunc/hashFiles/package-lock.json
+
+    - run: npm ci
+
+    - run: npm run format-check && npm run lint && npm test && npm run build
+
   build:
     strategy:
       matrix:
-        runtime: [ linux-x64, linux-arm64, linux-arm, win-x64, win-arm64, osx-x64, osx-arm64 ]
+        runtime: [ linux-x64, linux-arm64, win-x64, win-arm64, osx-x64, osx-arm64 ]
         include:
         - runtime: linux-x64
           os: ubuntu-latest
           devScript: ./dev.sh
 
         - runtime: linux-arm64
-          os: ubuntu-latest
-          devScript: ./dev.sh
-
-        - runtime: linux-arm
           os: ubuntu-latest
           devScript: ./dev.sh
 
@@ -66,7 +85,7 @@ jobs:
       run: |
         ${{ matrix.devScript }} test
       working-directory: src
-      if: matrix.runtime != 'linux-arm64' && matrix.runtime != 'linux-arm' && matrix.runtime != 'osx-arm64' && matrix.runtime != 'win-arm64'
+      if: matrix.runtime != 'linux-arm64' && matrix.runtime != 'osx-arm64' && matrix.runtime != 'win-arm64'
 
     # Create runner package tar.gz/zip
     - name: Package Release
@@ -127,4 +146,12 @@ jobs:
     - name: Test Docker image
       run: |
         docker run --rm ${{ github.sha }}:latest ./run.sh --version
+
+    # Regression test for https://github.com/actions/runner/issues/4591.
+    # Node.js 25+ links against libatomic.so.1, which the dotnet/runtime-deps base image does not ship,
+    # so actions/setup-node with a modern Node version breaks unless the image installs libatomic1.
+    - name: Test Docker image provides Node.js 25+ runtime dependencies
+      run: |
+        docker run --rm ${{ github.sha }}:latest \
+          bash -c 'set -euo pipefail; "$(command -v ldconfig || echo /sbin/ldconfig)" -p | grep -F -- "libatomic.so.1"'
   

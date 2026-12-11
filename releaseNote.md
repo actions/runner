@@ -1,44 +1,84 @@
 ## What's Changed
-* Bump @typescript-eslint/eslint-plugin from 8.67.0 to 8.68.0 in /src/Misc/expressionFunc/hashFiles by @dependabot[bot] in https://github.com/actions/runner/pull/4661
-* chore: update Node versions by @github-actions[bot] in https://github.com/actions/runner/pull/4665
-* Bump browserslist from 4.28.5 to 4.28.9 in /src/Misc/expressionFunc/hashFiles by @dependabot[bot] in https://github.com/actions/runner/pull/4677
-* Update Docker to v29.8.0 and Buildx to v0.37.0 by @github-actions[bot] in https://github.com/actions/runner/pull/4676
-* Update Node.js 20 removal date to September 23rd, 2026 by @salmanmkc in https://github.com/actions/runner/pull/4685
-* Bump @typescript-eslint/parser from 8.68.0 to 8.69.0 in /src/Misc/expressionFunc/hashFiles by @dependabot[bot] in https://github.com/actions/runner/pull/4673
-* Bump Microsoft.DevTunnels.Connections from 1.3.51 to 1.3.56 by @dependabot[bot] in https://github.com/actions/runner/pull/4667
-* Bump github/codeql-action from 4.37.8 to 4.37.9 by @dependabot[bot] in https://github.com/actions/runner/pull/4664
-* Bump lint-staged from 17.3.0 to 17.5.0 in /src/Misc/expressionFunc/hashFiles by @dependabot[bot] in https://github.com/actions/runner/pull/4663
-* Bump System.Formats.Asn1 and System.Security.Cryptography.Pkcs by @dependabot[bot] in https://github.com/actions/runner/pull/4688
-* Bump @typescript-eslint/parser from 8.69.0 to 8.70.0 in /src/Misc/expressionFunc/hashFiles by @dependabot[bot] in https://github.com/actions/runner/pull/4705
-* Bump js-yaml from 4.3.1 to 4.3.2 in /src/Misc/expressionFunc/hashFiles by @dependabot[bot] in https://github.com/actions/runner/pull/4696
-* Bump lint-staged from 17.5.0 to 17.5.1 in /src/Misc/expressionFunc/hashFiles by @dependabot[bot] in https://github.com/actions/runner/pull/4715
-* chore: update Node versions by @github-actions[bot] in https://github.com/actions/runner/pull/4716
-* Bump github/codeql-action from 4.37.9 to 4.38.0 by @dependabot[bot] in https://github.com/actions/runner/pull/4713
-* Bump @typescript-eslint/eslint-plugin from 8.68.0 to 8.70.0 in /src/Misc/expressionFunc/hashFiles by @dependabot[bot] in https://github.com/actions/runner/pull/4714
-* Update Buildx to v0.37.1 by @github-actions[bot] in https://github.com/actions/runner/pull/4712
-* Bump System.Text.Encoding.CodePages from 10.0.11 to 10.0.12 by @dependabot[bot] in https://github.com/actions/runner/pull/4701
-* Update dotnet sdk to latest version @8.0.425 by @github-actions[bot] in https://github.com/actions/runner/pull/4717
-* Bump github/codeql-action from 4.38.0 to 4.38.1 by @dependabot[bot] in https://github.com/actions/runner/pull/4731
-* Update Docker to v29.8.1 by @github-actions[bot] in https://github.com/actions/runner/pull/4730
-* Accept $/ self-repository references in action manifests by @nodeselector in https://github.com/actions/runner/pull/4669
-* Bump Microsoft.DevTunnels.Connections from 1.3.56 to 1.3.60 by @dependabot[bot] in https://github.com/actions/runner/pull/4733
-* Bump Moq from 4.20.72 to 4.21.0 by @dependabot[bot] in https://github.com/actions/runner/pull/4738
-* Bump @typescript-eslint/eslint-plugin from 8.70.0 to 8.70.1 in /src/Misc/expressionFunc/hashFiles by @dependabot[bot] in https://github.com/actions/runner/pull/4740
-* Bump @typescript-eslint/parser from 8.70.0 to 8.70.1 in /src/Misc/expressionFunc/hashFiles by @dependabot[bot] in https://github.com/actions/runner/pull/4739
-* Bump github/codeql-action from 4.38.1 to 4.38.2 by @dependabot[bot] in https://github.com/actions/runner/pull/4741
-* Bump undici from 6.28.0 to 6.29.0 in /src/Misc/expressionFunc/hashFiles by @dependabot[bot] in https://github.com/actions/runner/pull/4744
-* Bump lint-staged from 17.5.1 to 17.6.0 in /src/Misc/expressionFunc/hashFiles by @dependabot[bot] in https://github.com/actions/runner/pull/4746
-* Include owned session ID when deleting broker sessions by @TingluoHuang in https://github.com/actions/runner/pull/4743
-* Bump brace-expansion in /src/Misc/expressionFunc/hashFiles by @dependabot[bot] in https://github.com/actions/runner/pull/4747
-* Bump Azure.Storage.Blobs from 12.29.2 to 12.30.0 by @dependabot[bot] in https://github.com/actions/runner/pull/4749
-* Update Docker to v29.8.2 and Buildx to v0.37.2 by @github-actions[bot] in https://github.com/actions/runner/pull/4751
-* Implement broker-listener WebSocket connectivity probes. by @TingluoHuang in https://github.com/actions/runner/pull/4753
-* feat(runner): use node24 for internal operations by @salmanmkc in https://github.com/actions/runner/pull/4752
-* Bump @typescript-eslint/parser from 8.70.1 to 8.71.0 in /src/Misc/expressionFunc/hashFiles by @dependabot[bot] in https://github.com/actions/runner/pull/4754
-* Bump @typescript-eslint/eslint-plugin from 8.70.1 to 8.71.0 in /src/Misc/expressionFunc/hashFiles by @dependabot[bot] in https://github.com/actions/runner/pull/4755
+* Bump @typescript-eslint/eslint-plugin from 8.71.0 to 8.71.1 in /src/Misc/expressionFunc/hashFiles by @dependabot[bot] in https://github.com/actions/runner/pull/4769
+* Update Docker to v29.9.0 and Buildx to v0.38.0 by @github-actions[bot] in https://github.com/actions/runner/pull/4771
+* Bump Azure.Storage.Blobs from 12.30.0 to 12.30.1 by @dependabot[bot] in https://github.com/actions/runner/pull/4765
+* Bump System.Formats.Asn1 and System.Security.Cryptography.Pkcs by @dependabot[bot] in https://github.com/actions/runner/pull/4777
+* Bump github/codeql-action from 4.38.2 to 4.38.3 by @dependabot[bot] in https://github.com/actions/runner/pull/4772
+* Bump xunit.runner.visualstudio from 4.0.0 to 4.0.1 by @dependabot[bot] in https://github.com/actions/runner/pull/4773
+* Stop fallback to old messagelistener on github.com by @TingluoHuang in https://github.com/actions/runner/pull/4785
+* Bump @typescript-eslint/eslint-plugin from 8.71.1 to 8.71.2 in /src/Misc/expressionFunc/hashFiles by @dependabot[bot] in https://github.com/actions/runner/pull/4787
+* Bump System.Security.Cryptography.ProtectedData from 10.0.11 to 10.0.13 by @dependabot[bot] in https://github.com/actions/runner/pull/4780
+* Update Docker to v29.9.1 by @github-actions[bot] in https://github.com/actions/runner/pull/4791
+* Bump github/codeql-action from 4.38.3 to 4.39.0 by @dependabot[bot] in https://github.com/actions/runner/pull/4792
+* chore: update Node versions by @github-actions[bot] in https://github.com/actions/runner/pull/4793
+* Update dotnet sdk to latest version @8.0.426 by @github-actions[bot] in https://github.com/actions/runner/pull/4795
+* fix: update file paths for update.finished in scripts and SelfUpdater by @TingluoHuang in https://github.com/actions/runner/pull/4797
+* Fix GitHub context inheritance in embedded execution contexts by @TingluoHuang in https://github.com/actions/runner/pull/4799
+* chore: update Node versions by @github-actions[bot] in https://github.com/actions/runner/pull/4800
+* Update Docker to v29.9.2 and Buildx to v0.38.1 by @github-actions[bot] in https://github.com/actions/runner/pull/4801
+* Bump @typescript-eslint/parser from 8.71.2 to 8.72.0 in /src/Misc/expressionFunc/hashFiles by @dependabot[bot] in https://github.com/actions/runner/pull/4804
+* Bump @typescript-eslint/eslint-plugin from 8.71.2 to 8.72.0 in /src/Misc/expressionFunc/hashFiles by @dependabot[bot] in https://github.com/actions/runner/pull/4805
+* Update dotnet sdk to latest version @8.0.427 by @github-actions[bot] in https://github.com/actions/runner/pull/4821
+* Bump undici from 6.29.0 to 6.29.1 in /src/Misc/expressionFunc/hashFiles by @dependabot[bot] in https://github.com/actions/runner/pull/4824
+* Bump github/codeql-action from 4.39.0 to 4.39.1 by @dependabot[bot] in https://github.com/actions/runner/pull/4813
+* Bump docker/login-action from 4.6.0 to 4.7.0 by @dependabot[bot] in https://github.com/actions/runner/pull/4814
+* Record broker websocket connection error messages by @TingluoHuang in https://github.com/actions/runner/pull/4826
+* chore: update Node versions by @github-actions[bot] in https://github.com/actions/runner/pull/4832
+* Bump @typescript-eslint/parser from 8.72.0 to 8.72.1 in /src/Misc/expressionFunc/hashFiles by @dependabot[bot] in https://github.com/actions/runner/pull/4828
+* Bump @typescript-eslint/eslint-plugin from 8.72.0 to 8.72.1 in /src/Misc/expressionFunc/hashFiles by @dependabot[bot] in https://github.com/actions/runner/pull/4827
+* Bump System.Threading.Channels from 10.0.10 to 10.0.14 by @dependabot[bot] in https://github.com/actions/runner/pull/4825
+* chore(runner): remove bundled node20 by @salmanmkc in https://github.com/actions/runner/pull/4836
+* Bump github/codeql-action from 4.39.1 to 4.39.2 by @dependabot[bot] in https://github.com/actions/runner/pull/4839
+* Update Docker to v29.9.3 and Buildx to v0.38.2 by @github-actions[bot] in https://github.com/actions/runner/pull/4842
+* Bump docker/login-action from 4.7.0 to 4.8.0 by @dependabot[bot] in https://github.com/actions/runner/pull/4844
+* Bump github/codeql-action from 4.39.2 to 4.39.3 by @dependabot[bot] in https://github.com/actions/runner/pull/4843
+* Avoid error logging for successful WebSocket upgrades by @Copilot in https://github.com/actions/runner/pull/4848
+* Bump Microsoft.AspNetCore.WebUtilities from 8.0.25 to 8.0.34 by @dependabot[bot] in https://github.com/actions/runner/pull/4849
+* Bump Microsoft.NET.Test.Sdk from 17.14.1 to 17.14.2 by @dependabot[bot] in https://github.com/actions/runner/pull/4850
+* Bump System.Formats.Asn1 and System.Security.Cryptography.Pkcs by @dependabot[bot] in https://github.com/actions/runner/pull/4852
+* Bump System.Security.Cryptography.ProtectedData from 10.0.13 to 11.0.0 by @dependabot[bot] in https://github.com/actions/runner/pull/4853
+* Update Buildx to v0.39.0 by @github-actions[bot] in https://github.com/actions/runner/pull/4863
+* chore: update Node versions by @github-actions[bot] in https://github.com/actions/runner/pull/4864
+* Update dotnet sdk to latest version @8.0.428 by @github-actions[bot] in https://github.com/actions/runner/pull/4865
+* Bump @typescript-eslint/parser from 8.72.1 to 8.72.2 in /src/Misc/expressionFunc/hashFiles by @dependabot[bot] in https://github.com/actions/runner/pull/4859
+* Bump System.Text.Encoding.CodePages from 10.0.12 to 11.0.0 by @dependabot[bot] in https://github.com/actions/runner/pull/4856
+* Bump @typescript-eslint/eslint-plugin from 8.72.1 to 8.72.2 in /src/Misc/expressionFunc/hashFiles by @dependabot[bot] in https://github.com/actions/runner/pull/4858
+* Bump System.Threading.Channels from 10.0.14 to 11.0.0 by @dependabot[bot] in https://github.com/actions/runner/pull/4857
+* Bump System.ServiceProcess.ServiceController from 10.0.9 to 11.0.0 by @dependabot[bot] in https://github.com/actions/runner/pull/4854
+* Bump System.ServiceProcess.ServiceController from 10.0.3 to 11.0.0 by @dependabot[bot] in https://github.com/actions/runner/pull/4868
+* Bump @stylistic/eslint-plugin from 5.10.0 to 6.0.0 in /src/Misc/expressionFunc/hashFiles by @dependabot[bot] in https://github.com/actions/runner/pull/4867
+* Bump @stylistic/eslint-plugin from 6.0.0 to 6.0.1 in /src/Misc/expressionFunc/hashFiles by @dependabot[bot] in https://github.com/actions/runner/pull/4873
+* Bump lint-staged from 17.6.0 to 17.6.1 in /src/Misc/expressionFunc/hashFiles by @dependabot[bot] in https://github.com/actions/runner/pull/4872
+* Add `X-Is-Retry` for retry requests. by @TingluoHuang in https://github.com/actions/runner/pull/4884
+* Bump Azure.Storage.Blobs from 12.30.1 to 12.30.2 by @dependabot[bot] in https://github.com/actions/runner/pull/4885
+* Update Docker to v29.10.0 and Buildx to v0.39.1 by @github-actions[bot] in https://github.com/actions/runner/pull/4883
+* Bump @typescript-eslint/eslint-plugin from 8.72.2 to 8.73.0 in /src/Misc/expressionFunc/hashFiles by @dependabot[bot] in https://github.com/actions/runner/pull/4876
+* Bump @typescript-eslint/parser from 8.72.2 to 8.73.0 in /src/Misc/expressionFunc/hashFiles by @dependabot[bot] in https://github.com/actions/runner/pull/4875
+* Bump github/codeql-action from 4.39.3 to 4.39.4 by @dependabot[bot] in https://github.com/actions/runner/pull/4886
+* Bump lint-staged from 17.6.1 to 17.6.2 in /src/Misc/expressionFunc/hashFiles by @dependabot[bot] in https://github.com/actions/runner/pull/4889
+* Install libatomic so Node.js 25+ works in the runner image and on self-hosted Linux runners by @yooknee in https://github.com/actions/runner/pull/4640
+* Update Docker to v29.10.1 by @github-actions[bot] in https://github.com/actions/runner/pull/4895
+* Update container hooks to v0.9.0 for both Kubernetes variants by @nikola-jokic in https://github.com/actions/runner/pull/4906
+* Bump Microsoft.DevTunnels.Connections from 1.3.60 to 1.3.85 by @dependabot[bot] in https://github.com/actions/runner/pull/4905
+* Bump lint-staged from 17.6.2 to 17.6.3 in /src/Misc/expressionFunc/hashFiles by @dependabot[bot] in https://github.com/actions/runner/pull/4904
+* Bump cross-spawn from 7.0.6 to 7.1.2 in /src/Misc/expressionFunc/hashFiles by @dependabot[bot] in https://github.com/actions/runner/pull/4899
+* Bump @typescript-eslint/eslint-plugin from 8.73.0 to 8.74.0 in /src/Misc/expressionFunc/hashFiles by @dependabot[bot] in https://github.com/actions/runner/pull/4892
+* Bump github/codeql-action from 4.39.4 to 4.39.5 by @dependabot[bot] in https://github.com/actions/runner/pull/4896
+* Bump @typescript-eslint/parser from 8.73.0 to 8.74.0 in /src/Misc/expressionFunc/hashFiles by @dependabot[bot] in https://github.com/actions/runner/pull/4893
+* chore: update Node versions by @github-actions[bot] in https://github.com/actions/runner/pull/4914
+* Bump xunit.runner.visualstudio from 4.0.1 to 4.0.2 by @dependabot[bot] in https://github.com/actions/runner/pull/4913
+* Bump glob and eslint in /src/Misc/expressionFunc/hashFiles by @dependabot[bot] in https://github.com/actions/runner/pull/4912
+* Bump System.Formats.Asn1 and System.Security.Cryptography.Pkcs by @dependabot[bot] in https://github.com/actions/runner/pull/4920
+* Bump System.Threading.Channels from 11.0.0 to 11.0.1 by @dependabot[bot] in https://github.com/actions/runner/pull/4924
+* Bump System.Text.Encoding.CodePages from 11.0.0 to 11.0.1 by @dependabot[bot] in https://github.com/actions/runner/pull/4923
+* Bump System.Security.Cryptography.ProtectedData from 11.0.0 to 11.0.1 by @dependabot[bot] in https://github.com/actions/runner/pull/4921
+* Bump System.ServiceProcess.ServiceController from 11.0.0 to 11.0.1 by @dependabot[bot] in https://github.com/actions/runner/pull/4922
+* chore: update Node versions by @github-actions[bot] in https://github.com/actions/runner/pull/4925
+* Migrate hashFiles to ESLint 10 by @dependabot[bot] in https://github.com/actions/runner/pull/4624
+* Bump System.Text.Json from 10.0.9 to 10.0.16 by @dependabot[bot] in https://github.com/actions/runner/pull/4927
 
 
-**Full Changelog**: https://github.com/actions/runner/compare/v2.337.0...v2.338.0
+**Full Changelog**: https://github.com/actions/runner/compare/v2.338.2...v2.339.0
 
 _Note: Actions Runner follows a progressive release policy, so the latest release might not be available to your enterprise, organization, or repository yet.
 To confirm which version of the Actions Runner you should expect, please view the download instructions for your enterprise, organization, or repository.
@@ -120,17 +160,6 @@ curl -O -L https://github.com/actions/runner/releases/download/v<RUNNER_VERSION>
 tar xzf ./actions-runner-linux-arm64-<RUNNER_VERSION>.tar.gz
 ```
 
-## Linux arm
-
-```bash
-# Create a folder
-mkdir actions-runner && cd actions-runner
-# Download the latest runner package
-curl -O -L https://github.com/actions/runner/releases/download/v<RUNNER_VERSION>/actions-runner-linux-arm-<RUNNER_VERSION>.tar.gz
-# Extract the installer
-tar xzf ./actions-runner-linux-arm-<RUNNER_VERSION>.tar.gz
-```
-
 ## Using your self hosted runner
 
 For additional details about configuring, running, or shutting down the runner please check out our [product docs.](https://help.github.com/en/actions/automating-your-workflow-with-github-actions/adding-self-hosted-runners)
@@ -145,4 +174,3 @@ The SHA-256 checksums for the packages included in this build are shown below:
 - actions-runner-osx-arm64-<RUNNER_VERSION>.tar.gz <!-- BEGIN SHA osx-arm64 --><OSX_ARM64_SHA><!-- END SHA osx-arm64 -->
 - actions-runner-linux-x64-<RUNNER_VERSION>.tar.gz <!-- BEGIN SHA linux-x64 --><LINUX_X64_SHA><!-- END SHA linux-x64 -->
 - actions-runner-linux-arm64-<RUNNER_VERSION>.tar.gz <!-- BEGIN SHA linux-arm64 --><LINUX_ARM64_SHA><!-- END SHA linux-arm64 -->
-- actions-runner-linux-arm-<RUNNER_VERSION>.tar.gz <!-- BEGIN SHA linux-arm --><LINUX_ARM_SHA><!-- END SHA linux-arm -->
