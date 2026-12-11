@@ -122,10 +122,8 @@ jobs:
       with:
         github-token: ${{secrets.GITHUB_TOKEN}}
         script: |
-          const release = await github.rest.repos.getLatestRelease({
-            owner: 'actions',
-            repo: 'runner',
-          });
+          // The image downloads the runner from this repo's releases, so take the version from here too.
+          const release = await github.rest.repos.getLatestRelease(context.repo);
           const version = release.data.tag_name.replace(/^v/, '');
           core.setOutput('version', version);
 
