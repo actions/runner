@@ -98,7 +98,6 @@ jobs:
     outputs:
       linux-x64-sha: ${{ steps.sha.outputs.linux-x64-sha256 }}
       linux-arm64-sha: ${{ steps.sha.outputs.linux-arm64-sha256 }}
-      linux-arm-sha: ${{ steps.sha.outputs.linux-arm-sha256 }}
       win-x64-sha: ${{ steps.sha.outputs.win-x64-sha256 }}
       win-arm64-sha: ${{ steps.sha.outputs.win-arm64-sha256 }}
       osx-x64-sha: ${{ steps.sha.outputs.osx-x64-sha256 }}
@@ -109,7 +108,6 @@ jobs:
           [
             linux-x64,
             linux-arm64,
-            linux-arm,
             win-x64,
             osx-x64,
             osx-arm64,
@@ -121,10 +119,6 @@ jobs:
             devScript: ./dev.sh
 
           - runtime: linux-arm64
-            os: ubuntu-latest
-            devScript: ./dev.sh
-
-          - runtime: linux-arm
             os: ubuntu-latest
             devScript: ./dev.sh
 
@@ -225,11 +219,6 @@ jobs:
         with:
           name: runner-packages-linux-x64
           path: ./
-      - name: Download Artifact (linux-arm)
-        uses: actions/download-artifact@v5
-        with:
-          name: runner-packages-linux-arm
-          path: ./
       - name: Download Artifact (linux-arm64)
         uses: actions/download-artifact@v5
         with:
@@ -244,7 +233,6 @@ jobs:
           echo "${{needs.build.outputs.osx-x64-sha}}  actions-runner-osx-x64-${{ needs.check.outputs.version }}.tar.gz" | shasum -a 256 -c
           echo "${{needs.build.outputs.osx-arm64-sha}}  actions-runner-osx-arm64-${{ needs.check.outputs.version }}.tar.gz" | shasum -a 256 -c
           echo "${{needs.build.outputs.linux-x64-sha}}  actions-runner-linux-x64-${{ needs.check.outputs.version }}.tar.gz" | shasum -a 256 -c
-          echo "${{needs.build.outputs.linux-arm-sha}}  actions-runner-linux-arm-${{ needs.check.outputs.version }}.tar.gz" | shasum -a 256 -c
           echo "${{needs.build.outputs.linux-arm64-sha}}  actions-runner-linux-arm64-${{ needs.check.outputs.version }}.tar.gz" | shasum -a 256 -c
 
       # Create GitHub release
@@ -307,16 +295,6 @@ jobs:
           upload_url: ${{ steps.createRelease.outputs.upload_url }}
           asset_path: ${{ github.workspace }}/actions-runner-osx-arm64-${{ needs.check.outputs.version }}.tar.gz
           asset_name: actions-runner-osx-arm64-${{ needs.check.outputs.version }}.tar.gz
-          asset_content_type: application/octet-stream
-
-      - name: Upload Release Asset (linux-arm)
-        uses: actions/upload-release-asset@v1.0.2
-        env:
-          GITHUB_TOKEN: ${{ secrets.GH_TOKEN }}
-        with:
-          upload_url: ${{ steps.createRelease.outputs.upload_url }}
-          asset_path: ${{ github.workspace }}/actions-runner-linux-arm-${{ needs.check.outputs.version }}.tar.gz
-          asset_name: actions-runner-linux-arm-${{ needs.check.outputs.version }}.tar.gz
           asset_content_type: application/octet-stream
 
       - name: Upload Release Asset (linux-arm64)
