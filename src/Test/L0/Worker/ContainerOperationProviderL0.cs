@@ -7,7 +7,9 @@ using System.Threading.Tasks;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using GitHub.DistributedTask.WebApi;
+using GitHub.DistributedTask.Pipelines.ContextData;
 using System;
+using System.IO;
 
 namespace GitHub.Runner.Common.Tests.Worker
 {
@@ -28,6 +30,86 @@ namespace GitHub.Runner.Common.Tests.Worker
         private List<string> dockerLogs = new() { "log1", "log2", "log3" };
 
         List<ContainerInfo> containers = new();
+
+#if OS_WINDOWS
+        private const string ContainerExternalsPath = "C:\\__e";
+#else
+        private const string ContainerExternalsPath = "/__e";
+#endif
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Worker")]
+        public void MountWellKnownDirectories_UsesDefaultExternalsPathWhenEnvironmentVariableIsUnset()
+        {
+            var container = CreateContainerWithMounts(null);
+            var externalsPath = _hc.GetDirectory(WellKnownDirectory.Externals);
+
+            AssertMount(container, externalsPath, ContainerExternalsPath);
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Worker")]
+        public void MountWellKnownDirectories_UsesConfiguredExternalsPathAndKeepsOtherMounts()
+        {
+            var externalsPath = Path.Combine(Path.GetTempPath(), "alternate-externals");
+            var container = CreateContainerWithMounts(externalsPath);
+
+            AssertMount(container, externalsPath, ContainerExternalsPath);
+            AssertMount(container, _hc.GetDirectory(WellKnownDirectory.Work), container.TranslateToContainerPath(_hc.GetDirectory(WellKnownDirectory.Work)));
+            AssertMount(container, _hc.GetDirectory(WellKnownDirectory.Tools), container.TranslateToContainerPath(_hc.GetDirectory(WellKnownDirectory.Tools)));
+            AssertMount(container, _hc.GetDirectory(WellKnownDirectory.Temp), container.TranslateToContainerPath(_hc.GetDirectory(WellKnownDirectory.Temp)));
+            AssertMount(container, _hc.GetDirectory(WellKnownDirectory.Actions), container.TranslateToContainerPath(_hc.GetDirectory(WellKnownDirectory.Actions)));
+        }
+
+        [Theory]
+        [InlineData("")]
+        [InlineData("   ")]
+        [InlineData("relative/externals")]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Worker")]
+        public void MountWellKnownDirectories_RejectsInvalidConfiguredExternalsPath(string externalsPath)
+        {
+            var exception = Assert.Throws<ArgumentException>(() => CreateContainerWithMounts(externalsPath));
+
+            Assert.Contains("RUNNER_EXTERNALS_HOST_PATH", exception.Message);
+        }
+
+        private ContainerInfo CreateContainerWithMounts(string externalsHostPath, [CallerMemberName] string testName = "")
+        {
+            var originalExternalsHostPath = Environment.GetEnvironmentVariable("RUNNER_EXTERNALS_HOST_PATH");
+            var originalContainerHooksPath = Environment.GetEnvironmentVariable(Constants.Hooks.ContainerHooksPath);
+            try
+            {
+                Environment.SetEnvironmentVariable("RUNNER_EXTERNALS_HOST_PATH", externalsHostPath);
+                Setup(testName);
+
+                var githubContext = new GitHubContext
+                {
+                    ["workspace"] = new StringContextData(_hc.GetDirectory(WellKnownDirectory.Work))
+                };
+                var expressionValues = new DictionaryContextData
+                {
+                    ["github"] = githubContext
+                };
+                _ec.Setup(x => x.ExpressionValues).Returns(expressionValues);
+
+                var container = new ContainerInfo(_hc, new GitHub.DistributedTask.Pipelines.JobContainer { Image = "ubuntu:16.04" });
+                containerOperationProvider.MountWellKnownDirectories(_ec.Object, container);
+                return container;
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable("RUNNER_EXTERNALS_HOST_PATH", originalExternalsHostPath);
+                Environment.SetEnvironmentVariable(Constants.Hooks.ContainerHooksPath, originalContainerHooksPath);
+            }
+        }
+
+        private void AssertMount(ContainerInfo container, string sourcePath, string targetPath)
+        {
+            Assert.Contains(container.MountVolumes, mount => mount.SourceVolumePath == sourcePath && mount.TargetVolumePath == targetPath);
+        }
 
         [Fact]
         [Trait("Level", "L0")]

@@ -27,6 +27,8 @@ namespace GitHub.Runner.Worker
 
     public class ContainerOperationProvider : RunnerService, IContainerOperationProvider
     {
+        private const string ExternalsHostPathEnvironmentVariable = "RUNNER_EXTERNALS_HOST_PATH";
+
         private IDockerCommandManager _dockerManager;
         private IContainerHookManager _containerHookManager;
 
@@ -290,18 +292,41 @@ namespace GitHub.Runner.Worker
             executionContext.Output("##[endgroup]");
         }
 
-        private void MountWellKnownDirectories(IExecutionContext executionContext, ContainerInfo container)
+        internal void MountWellKnownDirectories(IExecutionContext executionContext, ContainerInfo container)
         {
             // Configure job container - Mount workspace and tools, set up environment, and start long running process
+            var externalsDirectory = HostContext.GetDirectory(WellKnownDirectory.Externals);
+            var externalsHostPath = Environment.GetEnvironmentVariable(ExternalsHostPathEnvironmentVariable);
+            if (externalsHostPath != null)
+            {
+                if (string.IsNullOrWhiteSpace(externalsHostPath) || !Path.IsPathFullyQualified(externalsHostPath))
+                {
+                    throw new ArgumentException($"{ExternalsHostPathEnvironmentVariable} must be a non-empty absolute path.", ExternalsHostPathEnvironmentVariable);
+                }
+
+                try
+                {
+                    Path.GetFullPath(externalsHostPath);
+                }
+                catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException || ex is PathTooLongException)
+                {
+                    throw new ArgumentException($"{ExternalsHostPathEnvironmentVariable} must be a valid absolute path.", ExternalsHostPathEnvironmentVariable, ex);
+                }
+            }
+
+            var externalsSourcePath = externalsHostPath ?? externalsDirectory;
+            var externalsMountDiagnostic = $"Container externals mount: runner path '{externalsDirectory}', host source '{externalsSourcePath}', container target '{container.TranslateToContainerPath(externalsDirectory)}', override configured: {externalsHostPath != null}.";
+            executionContext.Debug(externalsMountDiagnostic);
+            Trace.Info(externalsMountDiagnostic);
             var githubContext = executionContext.ExpressionValues["github"] as GitHubContext;
             ArgUtil.NotNull(githubContext, nameof(githubContext));
             var workingDirectory = githubContext["workspace"] as StringContextData;
             ArgUtil.NotNullOrEmpty(workingDirectory, nameof(workingDirectory));
             container.MountVolumes.Add(new MountVolume(HostContext.GetDirectory(WellKnownDirectory.Work), container.TranslateToContainerPath(HostContext.GetDirectory(WellKnownDirectory.Work))));
 #if OS_WINDOWS
-                container.MountVolumes.Add(new MountVolume(HostContext.GetDirectory(WellKnownDirectory.Externals), container.TranslateToContainerPath(HostContext.GetDirectory(WellKnownDirectory.Externals))));
+                container.MountVolumes.Add(new MountVolume(externalsSourcePath, container.TranslateToContainerPath(externalsDirectory)));
 #else
-            container.MountVolumes.Add(new MountVolume(HostContext.GetDirectory(WellKnownDirectory.Externals), container.TranslateToContainerPath(HostContext.GetDirectory(WellKnownDirectory.Externals)), true));
+            container.MountVolumes.Add(new MountVolume(externalsSourcePath, container.TranslateToContainerPath(externalsDirectory), true));
 #endif
             container.MountVolumes.Add(new MountVolume(HostContext.GetDirectory(WellKnownDirectory.Temp), container.TranslateToContainerPath(HostContext.GetDirectory(WellKnownDirectory.Temp))));
             container.MountVolumes.Add(new MountVolume(HostContext.GetDirectory(WellKnownDirectory.Actions), container.TranslateToContainerPath(HostContext.GetDirectory(WellKnownDirectory.Actions))));
