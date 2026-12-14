@@ -80,6 +80,11 @@ jobs:
         ${{ matrix.devScript }} layout Release ${{ matrix.runtime }}
       working-directory: src
 
+    # Catch packages that dropped our target framework and fell back to a netstandard stub
+    - name: Check package target frameworks
+      if: matrix.runtime == 'linux-x64'
+      run: python3 .github/scripts/check-tfm-fallback.py src/*/obj/project.assets.json
+
     # Run tests
     - name: L0
       run: |
