@@ -10,16 +10,8 @@ import json
 import re
 import sys
 
-# Packages whose netstandard build was checked and is a full implementation, not a stub.
-# Remove entries once the runner targets a framework these packages ship for.
-ALLOWED = {
-    "Microsoft.Bcl.Cryptography",
-    "System.Formats.Asn1",
-    "System.Security.Cryptography.Pkcs",
-    "System.Security.Cryptography.ProtectedData",
-    "System.Text.Encoding.CodePages",
-    "System.Threading.Channels",
-}
+# Packages allowed to fall back to their netstandard build. Only add one after checking that build works on every OS.
+ALLOWED: set[str] = set()
 
 
 def net_version(tfm):

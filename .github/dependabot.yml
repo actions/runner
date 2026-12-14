@@ -16,9 +16,11 @@ updates:
     interval: "daily" 
   target-branch: "main" 
   ignore:
-  # 11.x drops the net8.0 Windows asset, so the runner gets the PlatformNotSupportedException stub (#4929).
-  # Remove once the runner targets net10.0 or later.
-  - dependency-name: "System.ServiceProcess.ServiceController"
+  # The 11.x System.* packages don't support net8.0, so the runner gets netstandard fallbacks,
+  # some of which are PlatformNotSupportedException stubs (#4929). Remove once the runner targets net10.0 or later.
+  - dependency-name: "System.*"
+    update-types: ["version-update:semver-major"]
+  - dependency-name: "Microsoft.Bcl.*"
     update-types: ["version-update:semver-major"]
 - package-ecosystem: "npm"
   directory: "/src/Misc/expressionFunc/hashFiles"
