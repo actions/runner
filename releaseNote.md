@@ -1,5 +1,6 @@
 ## What's Changed in 2.339.1
 * Fix `config.cmd --runasservice` on Windows failing with `PlatformNotSupportedException` by moving the `System.*` packages back to 10.0.x, which still ship net8.0 builds (#4929) by @salmanmkc in https://github.com/actions/runner/pull/4943
+* Update Docker to v29.10.2 in the runner image by @github-actions[bot] in https://github.com/actions/runner/pull/4940
 
 ## What's Changed
 * Bump @typescript-eslint/eslint-plugin from 8.71.0 to 8.71.1 in /src/Misc/expressionFunc/hashFiles by @dependabot[bot] in https://github.com/actions/runner/pull/4769
