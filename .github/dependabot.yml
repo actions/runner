@@ -15,6 +15,11 @@ updates:
   schedule:
     interval: "daily" 
   target-branch: "main" 
+  ignore:
+  # 11.x drops the net8.0 Windows asset, so the runner gets the PlatformNotSupportedException stub (#4929).
+  # Remove once the runner targets net10.0 or later.
+  - dependency-name: "System.ServiceProcess.ServiceController"
+    update-types: ["version-update:semver-major"]
 - package-ecosystem: "npm"
   directory: "/src/Misc/expressionFunc/hashFiles"
   schedule:
