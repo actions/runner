@@ -183,6 +183,7 @@ namespace GitHub.Runner.Common
                 public static readonly string AllowArtifactsFile = "actions_runner_allow_artifacts_file";
                 public static readonly string SelfRepository = "actions_self_repository";
                 public static readonly string FixEmbeddedGitHubContext = "actions_fix_embedded_github_context";
+                public static readonly string MachineStats = "actions_runner_machine_stats";
             }
 
             // Categories reported to the service alongside an infrastructure failure so
@@ -276,6 +277,7 @@ namespace GitHub.Runner.Common
                 //
                 public static readonly string AllowUnsupportedCommands = "ACTIONS_ALLOW_UNSECURE_COMMANDS";
                 public static readonly string AllowUnsupportedStopCommandTokens = "ACTIONS_ALLOW_UNSECURE_STOPCOMMAND_TOKENS";
+                public static readonly string MachineStats = "ACTIONS_RUNNER_MACHINE_STATS";
                 public static readonly string RequireJobContainer = "ACTIONS_RUNNER_REQUIRE_JOB_CONTAINER";
                 public static readonly string ReturnVersionDeprecatedExitCode = "ACTIONS_RUNNER_RETURN_VERSION_DEPRECATED_EXIT_CODE";
                 public static readonly string RunnerDebug = "ACTIONS_RUNNER_DEBUG";
