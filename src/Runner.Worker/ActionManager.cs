@@ -1664,6 +1664,7 @@ namespace GitHub.Runner.Worker
                             using (var httpClientHandler = HostContext.CreateHttpClientHandler())
                             using (var httpClient = new HttpClient(httpClientHandler))
                             {
+                                httpClient.Timeout = Timeout.InfiniteTimeSpan;
                                 httpClient.DefaultRequestHeaders.Authorization = CreateAuthHeader(executionContext, downloadUrl, downloadAuthToken);
 
                                 httpClient.DefaultRequestHeaders.UserAgent.AddRange(HostContext.UserAgents);
@@ -1673,7 +1674,7 @@ namespace GitHub.Runner.Worker
                                     httpClient.DefaultRequestHeaders.Add(Services.Common.Internal.HttpHeaders.IsRetry, "1");
                                 }
 
-                                using (var response = await httpClient.GetAsync(downloadUrl))
+                                using (var response = await httpClient.GetAsync(downloadUrl, HttpCompletionOption.ResponseHeadersRead, actionDownloadCancellation.Token))
                                 {
                                     requestId = UrlUtil.GetGitHubRequestId(response.Headers);
                                     if (!string.IsNullOrEmpty(requestId))
@@ -1683,7 +1684,7 @@ namespace GitHub.Runner.Worker
 
                                     if (response.IsSuccessStatusCode)
                                     {
-                                        using (var result = await response.Content.ReadAsStreamAsync())
+                                        using (var result = await response.Content.ReadAsStreamAsync(actionDownloadCancellation.Token))
                                         {
                                             await result.CopyToAsync(fs, _defaultCopyBufferSize, actionDownloadCancellation.Token);
                                             await fs.FlushAsync(actionDownloadCancellation.Token);
