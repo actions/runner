@@ -52,12 +52,14 @@ ENV ImageOS=ubuntu24
 #   node: error while loading shared libraries: libatomic.so.1: cannot open shared object file
 # See https://github.com/actions/runner/issues/4591.
 #
+# 'zstd' actions/cache default compression algorithm.
+#
 # It is installed from Ubuntu 'main' (source package gcc-14) in the same apt transaction as the packages
 # above, so it introduces no new repository or trust anchor, adds no executables to the image, and costs
 # ~50 kB installed. Installing a compiler toolchain (build-essential/gcc) to obtain the same library would
 # be a far larger attack surface and is deliberately avoided.
 RUN apt update -y \
-    && apt install -y --no-install-recommends sudo lsb-release gpg-agent software-properties-common curl jq unzip libatomic1 \
+    && apt install -y --no-install-recommends sudo lsb-release gpg-agent software-properties-common curl jq unzip libatomic1 zstd \
     && rm -rf /var/lib/apt/lists/*
 
 # Configure git-core/ppa based on guidance here:  https://git-scm.com/download/linux
