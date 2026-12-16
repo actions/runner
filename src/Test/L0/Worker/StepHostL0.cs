@@ -13,6 +13,40 @@ namespace GitHub.Runner.Common.Tests.Worker
 {
     public sealed class StepHostL0
     {
+#if OS_WINDOWS
+        private const string ContainerExternalsPath = "C:\\__e";
+#else
+        private const string ContainerExternalsPath = "/__e";
+#endif
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Worker")]
+        public void ResolvePathForStepHost_TranslatesNodePathForDefaultAndAlternateExternalsMounts(bool useAlternateExternalsPath)
+        {
+            using (TestHostContext hc = CreateTestContext())
+            {
+                var externalsPath = hc.GetDirectory(WellKnownDirectory.Externals);
+                var externalsSourcePath = useAlternateExternalsPath
+                    ? System.IO.Path.Combine(System.IO.Path.GetTempPath(), "alternate-externals")
+                    : externalsPath;
+                var container = new ContainerInfo(hc, new GitHub.DistributedTask.Pipelines.JobContainer { Image = "ubuntu:latest" })
+                {
+                    ContainerId = "1234abcd"
+                };
+                container.MountVolumes.Add(new MountVolume(externalsSourcePath, ContainerExternalsPath));
+
+                var stepHost = new ContainerStepHost { Container = container };
+                stepHost.Initialize(hc);
+                var nodePath = System.IO.Path.Combine(externalsPath, "node24", "bin", "node");
+
+                var expectedPath = System.IO.Path.Combine(ContainerExternalsPath, "node24", "bin", "node");
+                Assert.Equal(expectedPath, stepHost.ResolvePathForStepHost(_ec.Object, nodePath));
+            }
+        }
+
         private Mock<IExecutionContext> _ec;
         private Mock<IDockerCommandManager> _dc;
         private TestHostContext CreateTestContext([CallerMemberName] String testName = "")

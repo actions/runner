@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -118,19 +119,40 @@ namespace GitHub.Runner.Worker.Handlers
             // remove double quotes around the path
             path = path.Trim('\"');
 
-            // try to resolve path inside container if the request path is part of the mount volume
+            // A custom bind source can differ from the runner path used by path mappings.
+            // Check both the host source and the translated container destination.
+            var sourceMount = Container.MountVolumes.FirstOrDefault(x => IsPathWithin(path, x.SourceVolumePath));
+            var translatedPath = Container.TranslateToContainerPath(path);
+            var targetMount = sourceMount == null
+                ? Container.MountVolumes.FirstOrDefault(x => IsPathWithin(translatedPath, x.TargetVolumePath))
+                : null;
+            var resolvedPath = sourceMount != null || targetMount != null ? translatedPath : path;
+
+            var diagnostic = $"Container path resolution: '{path}' -> '{resolvedPath}' (source mount: '{sourceMount?.SourceVolumePath ?? "<none>"}', target mount: '{targetMount?.TargetVolumePath ?? "<none>"}').";
+            executionContext.Debug(diagnostic);
+            Trace.Info(diagnostic);
+            return resolvedPath;
+        }
+
+        private static bool IsPathWithin(string path, string directory)
+        {
+            if (string.IsNullOrEmpty(path) || string.IsNullOrEmpty(directory))
+            {
+                return false;
+            }
+
 #if OS_WINDOWS
-            if (Container.MountVolumes.Exists(x => !string.IsNullOrEmpty(x.SourceVolumePath) && path.StartsWith(x.SourceVolumePath, StringComparison.OrdinalIgnoreCase)))
+            var comparison = StringComparison.OrdinalIgnoreCase;
 #else
-            if (Container.MountVolumes.Exists(x => !string.IsNullOrEmpty(x.SourceVolumePath) && path.StartsWith(x.SourceVolumePath)))
+            var comparison = StringComparison.Ordinal;
 #endif
+            if (string.Equals(path, directory, comparison))
             {
-                return Container.TranslateToContainerPath(path);
+                return true;
             }
-            else
-            {
-                return path;
-            }
+
+            return path.StartsWith(directory + Path.DirectorySeparatorChar, comparison) ||
+                path.StartsWith(directory + Path.AltDirectorySeparatorChar, comparison);
         }
 
         public async Task<string> DetermineNodeRuntimeVersion(IExecutionContext executionContext, string preferredVersion)

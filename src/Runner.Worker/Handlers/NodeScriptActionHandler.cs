@@ -127,6 +127,10 @@ namespace GitHub.Runner.Worker.Handlers
             var nodeRuntimeVersion = await StepHost.DetermineNodeRuntimeVersion(ExecutionContext, Data.NodeVersion);
             ExecutionContext.StepTelemetry.Type = nodeRuntimeVersion;
             string file = Path.Combine(HostContext.GetDirectory(WellKnownDirectory.Externals), nodeRuntimeVersion, "bin", $"node{IOUtil.ExeExtension}");
+            string resolvedFile = StepHost.ResolvePathForStepHost(ExecutionContext, file);
+            var nodePathDiagnostic = $"Node executable selected: runtime '{nodeRuntimeVersion}', runner path '{file}', execution path '{resolvedFile}'.";
+            ExecutionContext.Debug(nodePathDiagnostic);
+            Trace.Info(nodePathDiagnostic);
 
             // Format the arguments passed to node.
             // 1) Wrap the script file path in double quotes.
@@ -165,7 +169,7 @@ namespace GitHub.Runner.Worker.Handlers
                 // Task failure should be communicated over STDOUT using ## commands.
                 Task<int> step = StepHost.ExecuteAsync(ExecutionContext,
                                                 workingDirectory: StepHost.ResolvePathForStepHost(ExecutionContext, workingDirectory),
-                                                fileName: StepHost.ResolvePathForStepHost(ExecutionContext, file),
+                                                fileName: resolvedFile,
                                                 arguments: arguments,
                                                 environment: Environment,
                                                 requireExitCodeZero: false,
