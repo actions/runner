@@ -217,7 +217,7 @@ namespace GitHub.Runner.Worker.Handlers
             if (!string.IsNullOrEmpty(PrependPath))
             {
                 // Prepend tool paths to container's PATH
-                var fullPath = !string.IsNullOrEmpty(Container.ContainerRuntimePath) ? $"{PrependPath}:{Container.ContainerRuntimePath}" : PrependPath;
+                var fullPath = DockerUtil.PrependToContainerPath(PrependPath, Container.ContainerRuntimePath);
                 dockerCommandArgs.Add($"-e PATH=\"{fullPath}\"");
             }
 

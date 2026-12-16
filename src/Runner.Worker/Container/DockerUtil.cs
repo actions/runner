@@ -50,6 +50,18 @@ namespace GitHub.Runner.Worker.Container
             return "";
         }
 
+        // Docker's documented default PATH for containers whose image does not set one
+        // https://docs.docker.com/engine/containers/run/#environment-variables
+        public const string DefaultContainerPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+
+        public static string PrependToContainerPath(string prependPath, string containerRuntimePath)
+        {
+            // An image without a PATH in its config still runs with Docker's default PATH,
+            // so prepend to that instead of replacing it.
+            var basePath = string.IsNullOrEmpty(containerRuntimePath) ? DefaultContainerPath : containerRuntimePath;
+            return $"{prependPath}:{basePath}";
+        }
+
         public static string ParseRegistryHostnameFromImageName(string name)
         {
             var nameSplit = name.Split('/');

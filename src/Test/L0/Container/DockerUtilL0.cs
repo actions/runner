@@ -69,6 +69,30 @@ namespace GitHub.Runner.Common.Tests.Worker.Container
         [Fact]
         [Trait("Level", "L0")]
         [Trait("Category", "Worker")]
+        public void PrependToContainerPathUsesImagePathWhenPresent()
+        {
+            var result = DockerUtil.PrependToContainerPath("/opt/dummy/bin", "/foo/bar:/baz");
+
+            Assert.Equal("/opt/dummy/bin:/foo/bar:/baz", result);
+        }
+
+        [Theory]
+        [InlineData("")]
+        [InlineData(null)]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Worker")]
+        public void PrependToContainerPathFallsBackToDockerDefaultWhenImageHasNoPath(string runtimePath)
+        {
+            // Docker runs images without a PATH in their config with its default PATH,
+            // so prepending must not drop it (otherwise "sh" can no longer be found)
+            var result = DockerUtil.PrependToContainerPath("/opt/dummy/bin", runtimePath);
+
+            Assert.Equal("/opt/dummy/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", result);
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Worker")]
         public void RegexParsesPathFromDockerConfigEnv()
         {
             // Arrange
