@@ -4,4 +4,4 @@ To compile this package (output will be stored in `Misc/layoutbin`) run `npm ci 
 
 Linting uses `eslint.config.mjs`. Run `npm run lint` to check the TypeScript source and `npm test` to verify lint rules, Node type information, and ignored paths. These checks also run as part of `npm run all` and Runner CI.
 
-When you commit changes to the JSON or Typescript file, the javascript binary will be automatically re-compiled and added to the latest commit.
+When you commit changes to the JSON or TypeScript file, the javascript binary will be automatically re-compiled and added to the latest commit.
