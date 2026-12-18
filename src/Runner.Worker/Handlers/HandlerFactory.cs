@@ -55,8 +55,10 @@ namespace GitHub.Runner.Worker.Handlers
                 handler = HostContext.CreateService<INodeScriptActionHandler>();
                 var nodeData = data as NodeJSActionExecutionData;
 
-                // Keep accepting legacy action manifests, but execute all JavaScript actions using node24.
-                nodeData.NodeVersion = "node24";
+                // Keep the existing runtime for older manifests and opt in to Node.js 26 explicitly.
+                nodeData.NodeVersion = string.Equals(nodeData.NodeVersion, "node26", StringComparison.OrdinalIgnoreCase)
+                    ? "node26"
+                    : "node24";
 
                 (handler as INodeScriptActionHandler).Data = nodeData;
             }

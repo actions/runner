@@ -27,7 +27,7 @@ jobs:
           echo "Verifying availability in alpine_nodejs..."
           ALPINE_RELEASES=$(curl -s https://api.github.com/repos/actions/alpine_nodejs/releases | jq -r '.[].tag_name')
 
-          if ! echo "$ALPINE_RELEASES" | grep -q "^v$LATEST_NODE24$"; then
+          if ! grep -Fxq "v$LATEST_NODE24" <<< "$ALPINE_RELEASES"; then
             echo "::warning title=Node 24 Fallback::Node 24 version $LATEST_NODE24 not found in alpine_nodejs releases, using fallback"
             # Fall back to latest available alpine_nodejs v24 release
             LATEST_NODE24=$(echo "$ALPINE_RELEASES" | grep "^v24\." | head -1 | sed 's/^v//')
@@ -49,12 +49,23 @@ jobs:
           fi
 
           echo "✅ Validated Node version: 24=$LATEST_NODE24"
-          echo "latest_node24=$LATEST_NODE24" >> $GITHUB_OUTPUT
+          echo "latest_node24=$LATEST_NODE24" >> "$GITHUB_OUTPUT"
+
+          # Choose a Node 26 release that has the official Alpine-compatible build.
+          LATEST_NODE26=$(curl -fsS https://nodejs.org/dist/index.json | \
+            jq -er 'first(.[] | select(.version | startswith("v26.")) | select(.files | index("linux-x64-musl"))) | .version | ltrimstr("v")')
+          if [[ ! "$LATEST_NODE26" =~ ^26\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error title=Invalid Node 26 Version::Failed to determine a Node 26 release with a musl build"
+            exit 1
+          fi
+          echo "latest_node26=$LATEST_NODE26" >> "$GITHUB_OUTPUT"
 
           # Check current versions in externals.sh
           CURRENT_NODE24=$(grep "NODE24_VERSION=" src/Misc/externals.sh | cut -d'"' -f2)
 
-          echo "current_node24=$CURRENT_NODE24" >> $GITHUB_OUTPUT
+          echo "current_node24=$CURRENT_NODE24" >> "$GITHUB_OUTPUT"
+          CURRENT_NODE26=$(grep "NODE26_VERSION=" src/Misc/externals.sh | cut -d'"' -f2)
+          echo "current_node26=$CURRENT_NODE26" >> "$GITHUB_OUTPUT"
 
           # Determine if updates are needed
           NEEDS_UPDATE24="false"
@@ -64,34 +75,54 @@ jobs:
             echo "::notice title=Node 24 Update Available::Current: $CURRENT_NODE24 → Latest: $LATEST_NODE24"
           fi
 
-          if [ "$NEEDS_UPDATE24" == "false" ]; then
+          NEEDS_UPDATE26="false"
+          if [ "$CURRENT_NODE26" != "$LATEST_NODE26" ]; then
+            echo "::notice title=Node 26 Update Available::Current: $CURRENT_NODE26 → Latest: $LATEST_NODE26"
+            NEEDS_UPDATE26="true"
+          fi
+          echo "needs_update26=$NEEDS_UPDATE26" >> "$GITHUB_OUTPUT"
+
+          if [ "$NEEDS_UPDATE24" == "false" ] && [ "$NEEDS_UPDATE26" == "false" ]; then
             echo "::notice title=No Updates Needed::All Node.js versions are up to date"
           fi
 
-          echo "needs_update24=$NEEDS_UPDATE24" >> $GITHUB_OUTPUT
+          echo "needs_update24=$NEEDS_UPDATE24" >> "$GITHUB_OUTPUT"
 
       - name: Update externals.sh and create PR
-        if: steps.node-versions.outputs.needs_update24 == 'true'
+        if: steps.node-versions.outputs.needs_update24 == 'true' || steps.node-versions.outputs.needs_update26 == 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NODE26_VERSION: ${{ steps.node-versions.outputs.latest_node26 }}
+          CURRENT_NODE26: ${{ steps.node-versions.outputs.current_node26 }}
+          NEEDS_UPDATE26: ${{ steps.node-versions.outputs.needs_update26 }}
         run: |
           # Final validation before making changes
           NODE24_VERSION="${{ steps.node-versions.outputs.latest_node24 }}"
           
           echo "Final validation of versions before PR creation:"
           echo "Node 24: '$NODE24_VERSION'"
-          
+          echo "Node 26: '$NODE26_VERSION'"
+
           # Validate versions are not empty and match expected format
           if [ -z "$NODE24_VERSION" ] || ! echo "$NODE24_VERSION" | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$'; then
             echo "::error title=Invalid Node 24 Version::Refusing to create PR with invalid Node 24 version: '$NODE24_VERSION'"
             exit 1
           fi
           
+          if [[ ! "$NODE26_VERSION" =~ ^26\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error title=Invalid Node 26 Version::Refusing to create PR with invalid Node 26 version: '$NODE26_VERSION'"
+            exit 1
+          fi
+
           echo "✅ All versions validated successfully"
 
           # Update the files
           if [ "${{ steps.node-versions.outputs.needs_update24 }}" == "true" ]; then
             sed -i 's/NODE24_VERSION="[^"]*"/NODE24_VERSION="'"$NODE24_VERSION"'"/' src/Misc/externals.sh
+          fi
+
+          if [ "$NEEDS_UPDATE26" == "true" ]; then
+            sed -i 's/NODE26_VERSION="[^"]*"/NODE26_VERSION="'"$NODE26_VERSION"'"/' src/Misc/externals.sh
           fi
 
           # Verify the changes were applied correctly
@@ -107,12 +138,18 @@ jobs:
             exit 1
           fi
 
+          UPDATED_NODE26=$(grep "NODE26_VERSION=" src/Misc/externals.sh | cut -d'"' -f2)
+          if [ "$UPDATED_NODE26" != "$NODE26_VERSION" ]; then
+            echo "::error title=Update Failed::Failed to set Node 26 to $NODE26_VERSION"
+            exit 1
+          fi
+
           # Configure git
           git config --global user.name "github-actions[bot]"
           git config --global user.email "<41898282+github-actions[bot]@users.noreply.github.com>"
 
           # Build version summary for commit message and PR body
-          COMMIT_VERSIONS="24: $NODE24_VERSION"
+          COMMIT_VERSIONS="24: $NODE24_VERSION, 26: $NODE26_VERSION"
           PR_VERSION_LINES="- Node 24: ${{ steps.node-versions.outputs.current_node24 }} → $NODE24_VERSION"
 
           # Create branch and commit changes
@@ -126,10 +163,11 @@ jobs:
           Automated Node.js version update:
 
           $PR_VERSION_LINES
+          - Node 26: $CURRENT_NODE26 → $NODE26_VERSION
 
           This update ensures we're using the latest stable Node.js versions for security and performance improvements.
 
-          **Note**: When updating Node versions, remember to also create a new release of alpine_nodejs at the updated version following the instructions at: https://github.com/actions/alpine_nodejs
+          **Note**: When updating Node 24, remember to create a matching release of alpine_nodejs following the instructions at: https://github.com/actions/alpine_nodejs
 
           ---
 
