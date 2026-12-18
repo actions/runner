@@ -23,7 +23,7 @@ function print_libatomic_warningmessage()
 {
     echo "Warning: couldn't install '$1'."
     echo "The runner will still work, but Node.js 25 and newer won't start without libatomic.so.1,"
-    echo "so actions that provision Node (for example actions/setup-node) may fail with"
+    echo "so Node.js 26 actions and actions that provision Node (for example actions/setup-node) may fail with"
     echo "'error while loading shared libraries: libatomic.so.1'."
     echo "Please install '$1' manually using your distribution's package manager."
 }
@@ -128,9 +128,8 @@ then
         fi
 
         # libatomic.so.1 is a runtime dependency of the official Node.js binaries starting with Node.js 25.
-        # The Node.js versions bundled with the runner (externals/node20, externals/node24) do not need it,
-        # but toolchain actions such as actions/setup-node install Node into the tool cache, where it fails
-        # to start without this library. See https://github.com/actions/runner/issues/4591.
+        # Node.js 24 can still execute the runner service without it, but the bundled Node.js 26 runtime
+        # and Node.js 25+ installed by toolchain actions need this library. See https://github.com/actions/runner/issues/4591.
         # Installed best-effort: a distribution without the package must not block runner configuration.
         $apt_get install -y libatomic1 || print_libatomic_warningmessage libatomic1
     elif [ -e /etc/redhat-release ]

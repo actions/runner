@@ -283,7 +283,29 @@ namespace GitHub.Runner.Common.Tests.Worker
             return captured;
         }
 
-        private async Task<Dictionary<string, string>> RunNodeScriptActionHandlerAsync(TestHostContext hc, IDictionary<string, VariableValue> variables)
+        [Theory]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Worker")]
+        [InlineData("node26_alpine", 127, true)]
+        [InlineData("node26_alpine", 1, false)]
+        [InlineData("node26_alpine", 0, false)]
+        [InlineData("node24_alpine", 127, false)]
+        public async Task RunAsync_ReportsAlpineNode26Prerequisites(string runtime, int exitCode, bool expectHint)
+        {
+            using (TestHostContext hc = CreateTestContext())
+            {
+                await RunNodeScriptActionHandlerAsync(hc, new Dictionary<string, VariableValue>(), runtime, exitCode);
+
+                _ec.Verify(x => x.AddIssue(It.Is<Issue>(issue => issue.Message.Contains("apk add --no-cache libatomic libstdc++ libgcc")), It.IsAny<ExecutionContextLogOptions>()),
+                    expectHint ? Times.Once() : Times.Never());
+                if (exitCode != 0)
+                {
+                    Assert.Equal(TaskResult.Failed, _ec.Object.Result);
+                }
+            }
+        }
+
+        private async Task<Dictionary<string, string>> RunNodeScriptActionHandlerAsync(TestHostContext hc, IDictionary<string, VariableValue> variables, string runtime = "node24", int exitCode = 0)
         {
             var actionDirectory = Path.Combine(hc.GetDirectory(WellKnownDirectory.Work), Guid.NewGuid().ToString());
             Directory.CreateDirectory(actionDirectory);
@@ -319,7 +341,7 @@ namespace GitHub.Runner.Common.Tests.Worker
             _ec.Setup(x => x.CancellationToken).Returns(CancellationToken.None);
 
             var stepHost = new Mock<IStepHost>();
-            stepHost.Setup(x => x.DetermineNodeRuntimeVersion(It.IsAny<IExecutionContext>(), It.IsAny<string>())).ReturnsAsync("node24");
+            stepHost.Setup(x => x.DetermineNodeRuntimeVersion(It.IsAny<IExecutionContext>(), It.IsAny<string>())).ReturnsAsync(runtime);
             stepHost.Setup(x => x.ResolvePathForStepHost(It.IsAny<IExecutionContext>(), It.IsAny<string>())).Returns((IExecutionContext ec, string path) => path);
             stepHost.Setup(x => x.ExecuteAsync(
                 It.IsAny<IExecutionContext>(),
@@ -332,7 +354,7 @@ namespace GitHub.Runner.Common.Tests.Worker
                 It.IsAny<bool>(),
                 It.IsAny<bool>(),
                 It.IsAny<string>(),
-                It.IsAny<CancellationToken>())).ReturnsAsync(0);
+                It.IsAny<CancellationToken>())).ReturnsAsync(exitCode);
 
             var handler = new NodeScriptActionHandler();
             handler.Initialize(hc);
@@ -343,7 +365,7 @@ namespace GitHub.Runner.Common.Tests.Worker
             handler.RuntimeVariables = serverVariables;
             handler.ActionDirectory = actionDirectory;
             handler.Action = new RepositoryPathReference() { Name = "actions/checkout", Ref = "v2" };
-            handler.Data = new NodeJSActionExecutionData() { Script = scriptFile, NodeVersion = "node24" };
+            handler.Data = new NodeJSActionExecutionData() { Script = scriptFile, NodeVersion = runtime.Split('_')[0] };
 
             await handler.RunAsync(ActionRunStage.Main);
 

@@ -10,6 +10,8 @@ JavaScript actions with `runs.using: node26` run on the bundled Node.js 26 runti
 
 The runner's own internal operations (for example `hashFiles()` and this check) also use Node.js 24. The temporary `ACTIONS_RUNNER_FORCED_INTERNAL_NODE_VERSION=node20` fallback has been removed; this environment variable no longer changes the internal runtime.
 
+Node.js 26 actions in Linux job containers require the [runtime libraries documented in the Linux prerequisites](../start/envlinux.md#nodejs-dependencies).
+
 > Not the `node` from `$PATH`
 
 ## What is checked?
