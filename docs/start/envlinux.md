@@ -69,4 +69,16 @@ distributions, `libatomic` on Fedora based ones). It is treated as best effort r
 because the runner itself starts fine without it — only Node.js 25+ needs it — so a distribution that does not
 package it still configures successfully, with a warning.
 
+JavaScript actions that use `node26` need these runtime libraries in the environment where the
+action executes. For a job container, install the appropriate packages in the container image itself.
+For example, an Alpine image using the official Node.js 26 musl build needs:
+
+```dockerfile
+RUN apk add --no-cache libatomic libstdc++ libgcc
+```
+
+Use an Alpine image compatible with the [Node.js musl build requirements](https://github.com/nodejs/node/blob/main/BUILDING.md).
+The existing Node.js 24 Alpine build uses its original runtime requirements. Linux glibc job containers
+using Node.js 26 also need `libatomic1` (on Debian-based images) or the equivalent package for their distribution.
+
 ## [More .Net Core Prerequisites Information](https://docs.microsoft.com/en-us/dotnet/core/linux-prerequisites?tabs=netcore2x)

@@ -80,6 +80,20 @@ jobs:
         ${{ matrix.devScript }} layout Release ${{ matrix.runtime }}
       working-directory: src
 
+    # Exercise the packaged musl runtimes in an actual Alpine job container.
+    - name: Test bundled Node.js in Alpine
+      if: matrix.runtime == 'linux-x64'
+      run: |
+        docker run --rm \
+          -v "$PWD/_layout/externals/node24_alpine:/opt/node24:ro" \
+          -v "$PWD/_layout/externals/node26_alpine:/opt/node26:ro" \
+          alpine:3.23 sh -ec '
+            set -o pipefail
+            /opt/node24/bin/node --version | grep -E "^v24\."
+            apk add --no-cache libatomic libstdc++ libgcc
+            /opt/node26/bin/node --version | grep -E "^v26\."
+          '
+
     # Catch packages that dropped our target framework and fell back to a netstandard stub
     - name: Check package target frameworks
       if: matrix.runtime == 'linux-x64'

@@ -27,13 +27,14 @@ namespace GitHub.Runner.Common.Tests.Worker
 
         public static IEnumerable<object[]> NodeVersions()
         {
-            foreach (var version in new[] { "node12", "node16", "node20", "node24", "Node12", "Node16", "Node20", "Node24" })
+            foreach (var version in new[] { "node12", "node16", "node20", "node24", "node26", "Node12", "Node16", "Node20", "Node24", "Node26" })
             {
-                // Old server flags and environment opt-outs cannot select a removed runtime.
-                yield return new object[] { version, false, false, false };
-                yield return new object[] { version, true, false, false };
-                yield return new object[] { version, false, true, false };
-                yield return new object[] { version, true, true, true };
+                // Old server flags and environment opt-outs cannot override the selected runtime.
+                var expectedVersion = string.Equals(version, "node26", StringComparison.OrdinalIgnoreCase) ? "node26" : "node24";
+                yield return new object[] { version, expectedVersion, false, false, false };
+                yield return new object[] { version, expectedVersion, true, false, false };
+                yield return new object[] { version, expectedVersion, false, true, false };
+                yield return new object[] { version, expectedVersion, true, true, true };
             }
         }
 
@@ -41,7 +42,7 @@ namespace GitHub.Runner.Common.Tests.Worker
         [Trait("Level", "L0")]
         [Trait("Category", "Worker")]
         [MemberData(nameof(NodeVersions))]
-        public void JavaScriptActionsAlwaysUseNode24(string inputVersion, bool systemOptOut, bool workflowOptOut, bool oldServerFlags)
+        public void JavaScriptActionsUseExpectedRuntime(string inputVersion, string expectedVersion, bool systemOptOut, bool workflowOptOut, bool oldServerFlags)
         {
             const string allowUnsecure = "ACTIONS_ALLOW_USE_UNSECURE_NODE_VERSION";
             const string forceNode24 = "FORCE_JAVASCRIPT_ACTIONS_TO_NODE24";
@@ -89,7 +90,7 @@ namespace GitHub.Runner.Common.Tests.Worker
 
                     Assert.NotNull(handler);
                     Assert.Same(data, handler.Data);
-                    Assert.Equal("node24", handler.Data.NodeVersion);
+                    Assert.Equal(expectedVersion, handler.Data.NodeVersion);
                     Assert.Same(action, handler.Action);
                     Assert.Same(stepHost, handler.StepHost);
                     Assert.Same(environment, handler.Environment);

@@ -502,10 +502,12 @@ namespace GitHub.Runner.Common.Tests.Worker
             }
         }
 
-         [Fact]
+        [Theory]
         [Trait("Level", "L0")]
         [Trait("Category", "Worker")]
-        public void Load_Node24Action()
+        [InlineData("node24")]
+        [InlineData("node26")]
+        public void Load_BundledNodeAction(string nodeVersion)
         {
             try
             {
@@ -516,7 +518,7 @@ namespace GitHub.Runner.Common.Tests.Worker
                 actionManifest.Initialize(_hc);
 
                 //Act
-                var result = actionManifest.Load(_ec.Object, Path.Combine(TestUtil.GetTestDataPath(), "node24action.yml"));
+                var result = actionManifest.Load(_ec.Object, Path.Combine(TestUtil.GetTestDataPath(), $"{nodeVersion}action.yml"));
 
                 //Assert
                 Assert.Equal("Hello World", result.Name);
@@ -537,7 +539,7 @@ namespace GitHub.Runner.Common.Tests.Worker
                 var nodeAction = result.Execution as NodeJSActionExecutionData;
 
                 Assert.Equal("main.js", nodeAction.Script);
-                Assert.Equal("node24", nodeAction.NodeVersion);
+                Assert.Equal(nodeVersion, nodeAction.NodeVersion);
             }
             finally
             {
@@ -801,7 +803,7 @@ namespace GitHub.Runner.Common.Tests.Worker
                 //Assert
                 var err = Assert.Throws<ArgumentException>(() => actionManifest.Load(_ec.Object, action_path));
                 Assert.Contains($"Failed to load {action_path}", err.Message);
-                _ec.Verify(x => x.AddIssue(It.Is<Issue>(s => s.Message.Contains("Missing 'using' value. 'using' requires 'composite', 'docker', 'node12', 'node16', 'node20' or 'node24'.")), It.IsAny<ExecutionContextLogOptions>()), Times.Once);
+                _ec.Verify(x => x.AddIssue(It.Is<Issue>(s => s.Message.Contains("Missing 'using' value. 'using' requires 'composite', 'docker', 'node12', 'node16', 'node20', 'node24' or 'node26'.")), It.IsAny<ExecutionContextLogOptions>()), Times.Once);
             }
             finally
             {

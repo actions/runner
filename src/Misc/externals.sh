@@ -4,9 +4,11 @@ PRECACHE=$2
 
 NODE_URL=https://nodejs.org/dist
 NODE_ALPINE_URL=https://github.com/actions/alpine_nodejs/releases/download
-# When you update Node versions you must also create a new release of alpine_nodejs at that updated version.
+# When updating Node 24, also create a matching alpine_nodejs release.
 # Follow the instructions here: https://github.com/actions/alpine_nodejs?tab=readme-ov-file#getting-started
 NODE24_VERSION="24.24.0"
+# Node 26 publishes a Linux x64 musl build in the official distribution.
+NODE26_VERSION="26.15.1"
 
 get_abs_path() {
   # exploits the fact that pwd will print abs path when no args
@@ -154,21 +156,32 @@ if [[ "$PACKAGERUNTIME" == "win-arm64" ]]; then
     fi
 fi
 
+# The Node 26 distribution supports the x64 and arm64 Windows runner packages.
+if [[ "$PACKAGERUNTIME" == "win-x64" || "$PACKAGERUNTIME" == "win-arm64" ]]; then
+    acquireExternalTool "$NODE_URL/v${NODE26_VERSION}/$PACKAGERUNTIME/node.exe" node26/bin
+    acquireExternalTool "$NODE_URL/v${NODE26_VERSION}/$PACKAGERUNTIME/node.lib" node26/bin
+fi
+
 # Download the external tools only for OSX.
 if [[ "$PACKAGERUNTIME" == "osx-x64" ]]; then
     acquireExternalTool "$NODE_URL/v${NODE24_VERSION}/node-v${NODE24_VERSION}-darwin-x64.tar.gz" node24 fix_nested_dir
+    acquireExternalTool "$NODE_URL/v${NODE26_VERSION}/node-v${NODE26_VERSION}-darwin-x64.tar.gz" node26 fix_nested_dir
 fi
 
 if [[ "$PACKAGERUNTIME" == "osx-arm64" ]]; then
     acquireExternalTool "$NODE_URL/v${NODE24_VERSION}/node-v${NODE24_VERSION}-darwin-arm64.tar.gz" node24 fix_nested_dir
+    acquireExternalTool "$NODE_URL/v${NODE26_VERSION}/node-v${NODE26_VERSION}-darwin-arm64.tar.gz" node26 fix_nested_dir
 fi
 
 # Download the external tools for Linux PACKAGERUNTIMEs.
 if [[ "$PACKAGERUNTIME" == "linux-x64" ]]; then
     acquireExternalTool "$NODE_URL/v${NODE24_VERSION}/node-v${NODE24_VERSION}-linux-x64.tar.gz" node24 fix_nested_dir
     acquireExternalTool "$NODE_ALPINE_URL/v${NODE24_VERSION}/node-v${NODE24_VERSION}-alpine-x64.tar.gz" node24_alpine
+    acquireExternalTool "$NODE_URL/v${NODE26_VERSION}/node-v${NODE26_VERSION}-linux-x64.tar.gz" node26 fix_nested_dir
+    acquireExternalTool "$NODE_URL/v${NODE26_VERSION}/node-v${NODE26_VERSION}-linux-x64-musl.tar.gz" node26_alpine fix_nested_dir
 fi
 
 if [[ "$PACKAGERUNTIME" == "linux-arm64" ]]; then
     acquireExternalTool "$NODE_URL/v${NODE24_VERSION}/node-v${NODE24_VERSION}-linux-arm64.tar.gz" node24 fix_nested_dir
+    acquireExternalTool "$NODE_URL/v${NODE26_VERSION}/node-v${NODE26_VERSION}-linux-arm64.tar.gz" node26 fix_nested_dir
 fi

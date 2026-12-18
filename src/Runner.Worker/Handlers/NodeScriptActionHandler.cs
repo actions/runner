@@ -188,6 +188,10 @@ namespace GitHub.Runner.Worker.Handlers
                     ExecutionContext.Debug($"Node Action run completed with exit code {exitCode}");
                     if (exitCode != 0)
                     {
+                        if (exitCode == 127 && nodeRuntimeVersion == "node26_alpine")
+                        {
+                            ExecutionContext.Error("Node.js 26 exited with code 127. Alpine job containers must include its runtime libraries. Install them in the container with: apk add --no-cache libatomic libstdc++ libgcc.");
+                        }
                         ExecutionContext.Result = TaskResult.Failed;
                     }
                 }

@@ -63,10 +63,13 @@ namespace GitHub.Runner.Common.Tests.Worker
         [Theory]
         [Trait("Level", "L0")]
         [Trait("Category", "Worker")]
-        [InlineData(false, false)]
-        [InlineData(true, false)]
-        [InlineData(true, true)]
-        public async Task DetermineNode24RuntimeVersionInAlpineOrHookContainerAsync(bool useHooks, bool isAlpine)
+        [InlineData("node24", false, false)]
+        [InlineData("node24", true, false)]
+        [InlineData("node24", true, true)]
+        [InlineData("node26", false, false)]
+        [InlineData("node26", true, false)]
+        [InlineData("node26", true, true)]
+        public async Task DetermineNodeRuntimeVersionInAlpineOrHookContainerAsync(string nodeVersion, bool useHooks, bool isAlpine)
         {
             var originalHooksPath = Environment.GetEnvironmentVariable(Constants.Hooks.ContainerHooksPath);
             try
@@ -88,12 +91,12 @@ namespace GitHub.Runner.Common.Tests.Worker
                     bool alpine = !useHooks || isAlpine;
                     if (alpine && Constants.Runner.PlatformArchitecture != Constants.Architecture.X64)
                     {
-                        var exception = await Assert.ThrowsAsync<NotSupportedException>(() => stepHost.DetermineNodeRuntimeVersion(_ec.Object, "node24"));
+                        var exception = await Assert.ThrowsAsync<NotSupportedException>(() => stepHost.DetermineNodeRuntimeVersion(_ec.Object, nodeVersion));
                         Assert.Contains("only supported on x64 Linux runners", exception.Message);
                     }
                     else
                     {
-                        Assert.Equal(alpine ? "node24_alpine" : "node24", await stepHost.DetermineNodeRuntimeVersion(_ec.Object, "node24"));
+                        Assert.Equal(alpine ? $"{nodeVersion}_alpine" : nodeVersion, await stepHost.DetermineNodeRuntimeVersion(_ec.Object, nodeVersion));
                     }
                     _dc.Verify(d => d.DockerExec(_ec.Object, It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<List<string>>()),
                         useHooks ? Times.Never() : Times.Once());
