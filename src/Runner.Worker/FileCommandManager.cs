@@ -136,22 +136,35 @@ namespace GitHub.Runner.Worker
             if (File.Exists(filePath))
             {
                 var lines = File.ReadAllLines(filePath, Encoding.UTF8);
-                foreach (var line in lines)
+                if (lines.Length == 0)
                 {
-                    if (line == string.Empty)
+                    return;
+                }
+
+                var paths = context.DeferredPrependPath ?? context.Global.PrependPath;
+                if (lines.Length == 1)
+                {
+                    var line = lines[0];
+                    if (line == string.Empty) return;
+                    paths.RemoveAll(x => string.Equals(x, line, StringComparison.CurrentCulture));
+                    paths.Add(line);
+                    return;
+                }
+
+                // Repeated remove-and-append keeps only the last occurrence in file order.
+                var seen = new HashSet<string>(StringComparer.CurrentCulture);
+                var start = lines.Length;
+                for (int i = lines.Length - 1; i >= 0; i--)
+                {
+                    if (lines[i].Length != 0 && seen.Add(lines[i]))
                     {
-                        continue;
+                        lines[--start] = lines[i];
                     }
-                    if (context.DeferredPrependPath != null)
-                    {
-                        context.DeferredPrependPath.RemoveAll(x => string.Equals(x, line, StringComparison.CurrentCulture));
-                        context.DeferredPrependPath.Add(line);
-                    }
-                    else
-                    {
-                        context.Global.PrependPath.RemoveAll(x => string.Equals(x, line, StringComparison.CurrentCulture));
-                        context.Global.PrependPath.Add(line);
-                    }
+                }
+                paths.RemoveAll(seen.Contains);
+                for (int i = start; i < lines.Length; i++)
+                {
+                    paths.Add(lines[i]);
                 }
             }
         }
