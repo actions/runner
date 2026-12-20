@@ -443,7 +443,7 @@ namespace GitHub.Runner.Common
                 }
                 else
                 {
-                    await Task.Delay(_webConsoleLineAggressiveDequeue ? _aggressiveDelayForWebConsoleLineDequeue : _delayForWebConsoleLineDequeue);
+                    await Task.WhenAny(Task.Delay(_webConsoleLineAggressiveDequeue ? _aggressiveDelayForWebConsoleLineDequeue : _delayForWebConsoleLineDequeue), _jobCompletionSource.Task);
                 }
             }
         }
@@ -514,7 +514,7 @@ namespace GitHub.Runner.Common
                 }
                 else
                 {
-                    await Task.Delay(_delayForFileUploadDequeue);
+                    await Task.WhenAny(Task.Delay(_delayForFileUploadDequeue), _jobCompletionSource.Task);
                 }
             }
         }
@@ -606,7 +606,7 @@ namespace GitHub.Runner.Common
                 }
                 else
                 {
-                    await Task.Delay(_delayForResultsUploadDequeue);
+                    await Task.WhenAny(Task.Delay(_delayForResultsUploadDequeue), _jobCompletionSource.Task);
                 }
             }
         }
@@ -771,7 +771,7 @@ namespace GitHub.Runner.Common
                 }
                 else
                 {
-                    await Task.Delay(_delayForTimelineUpdateDequeue);
+                    await Task.WhenAny(Task.Delay(_delayForTimelineUpdateDequeue), _jobCompletionSource.Task);
                 }
             }
         }
