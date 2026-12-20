@@ -187,6 +187,27 @@ namespace GitHub.Runner.Common.Tests.Worker
         [Fact]
         [Trait("Level", "L0")]
         [Trait("Category", "Worker")]
+        public void SetOutputFileCommand_Heredoc_MixedLineEndings()
+        {
+            using (var hostContext = Setup())
+            {
+                var file = Path.Combine(_rootDirectory, "mixed");
+                File.WriteAllText(file, "FIRST<<END\n\nline one\nline two\nEND\nSECOND=value\r\nLAST=final");
+                _setOutputFileCommand.ProcessCommand(_executionContext.Object, file, null);
+
+                Assert.Equal("\nline one\nline two", _outputs["FIRST"]);
+#if OS_WINDOWS
+                Assert.Equal("value", _outputs["SECOND"]);
+#else
+                Assert.Equal("value\r", _outputs["SECOND"]);
+#endif
+                Assert.Equal("final", _outputs["LAST"]);
+            }
+        }
+
+        [Fact]
+        [Trait("Level", "L0")]
+        [Trait("Category", "Worker")]
         public void SetOutputFileCommand_Heredoc()
         {
             using (var hostContext = Setup())
