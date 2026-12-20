@@ -235,7 +235,11 @@ namespace GitHub.DistributedTask.Logging
 
                 foreach (ValueSecret valueSecret in m_valueSecrets)
                 {
-                    secretPositions.AddRange(valueSecret.GetPositions(input));
+                    // Most lines contain no secrets, so skip the enumerator allocation.
+                    if (input.Contains(valueSecret.m_value, StringComparison.Ordinal))
+                    {
+                        secretPositions.AddRange(valueSecret.GetPositions(input));
+                    }
                 }
             }
             finally
