@@ -480,8 +480,9 @@ namespace GitHub.Runner.Worker
             }
 
 #if OS_WINDOWS
-            var crLFIndex = text.IndexOf("\r\n", index, StringComparison.Ordinal);
-            if (crLFIndex >= 0 && crLFIndex < lfIndex)
+            // Only the CR immediately before the first LF can form this line ending.
+            var crLFIndex = lfIndex - 1;
+            if (crLFIndex >= originalIndex && text[crLFIndex] == '\r')
             {
                 index = crLFIndex + 2; // Skip over CRLF
                 newline = "\r\n";
