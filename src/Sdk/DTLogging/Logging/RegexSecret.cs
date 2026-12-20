@@ -1,6 +1,7 @@
 ﻿using GitHub.Services.Common;
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Text.RegularExpressions;
 
 namespace GitHub.DistributedTask.Logging
@@ -18,6 +19,7 @@ namespace GitHub.DistributedTask.Logging
         {
             ArgumentUtility.CheckStringForNullOrEmpty(pattern, nameof(pattern));
             m_pattern = pattern;
+            m_matchTimeout = matchTimeout;
             m_regex = CreateRegex(pattern, matchTimeout);
         }
 
@@ -30,8 +32,9 @@ namespace GitHub.DistributedTask.Logging
             catch (NotSupportedException)
             {
                 // Fall back to the backtracking engine for patterns using constructs
-                // unsupported by NonBacktracking (such as lookarounds or backreferences),
-                // bounded by matchTimeout so pathological inputs cannot stall the runner.
+                // unsupported by NonBacktracking (such as lookarounds or backreferences).
+                // matchTimeout bounds each individual Match call; GetPositions also enforces
+                // a total per-input deadline so repeated matches cannot stall the runner.
                 return new Regex(pattern, RegexOptions.None, matchTimeout);
             }
         }
@@ -55,9 +58,21 @@ namespace GitHub.DistributedTask.Logging
                 yield break;
             }
 
+            Int64 startTimestamp = m_matchTimeout != Regex.InfiniteMatchTimeout
+                ? Stopwatch.GetTimestamp()
+                : 0;
             Int32 startIndex = 0;
             while (startIndex < input.Length)
             {
+                if (startIndex > 0 &&
+                    startTimestamp != 0 &&
+                    Stopwatch.GetElapsedTime(startTimestamp) >= m_matchTimeout)
+                {
+                    // Fail closed so a per-input deadline expiry can never leak an unmasked secret.
+                    yield return new ReplacementPosition(0, input.Length);
+                    yield break;
+                }
+
                 Match match = null;
                 Boolean timedOut = false;
                 try
@@ -78,8 +93,15 @@ namespace GitHub.DistributedTask.Logging
 
                 if (match.Success)
                 {
-                    startIndex = match.Index + Math.Max(1, match.Length);
                     yield return new ReplacementPosition(match.Index, match.Length);
+                    if (match.Index + match.Length >= input.Length)
+                    {
+                        // This match already covers through the end of input; any later match
+                        // starting at match.Index + 1 would be absorbed during range merging.
+                        yield break;
+                    }
+
+                    startIndex = match.Index + 1;
                 }
                 else
                 {
@@ -89,6 +111,7 @@ namespace GitHub.DistributedTask.Logging
         }
 
         private readonly String m_pattern;
+        private readonly TimeSpan m_matchTimeout;
         private readonly Regex m_regex;
     }
 }
