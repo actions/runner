@@ -33,7 +33,7 @@
   "author": "GitHub Actions",
   "license": "MIT",
   "dependencies": {
-    "@actions/glob": "^0.7.0"
+    "@actions/glob": "^0.6.1"
   },
   "devDependencies": {
     "@stylistic/eslint-plugin": "^6.0.1",
