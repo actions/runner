@@ -129,6 +129,7 @@ namespace GitHub.DistributedTask.Logging
                 {
                     m_valueSecrets.Add(valueSecret);
                 }
+                m_index = null;
             }
             finally
             {
@@ -195,6 +196,7 @@ namespace GitHub.DistributedTask.Logging
                 {
                     m_valueSecrets.Add(encodedSecret);
                 }
+                m_index = null;
             }
             finally
             {
@@ -220,7 +222,7 @@ namespace GitHub.DistributedTask.Logging
                 return String.Empty;
             }
 
-            var secretPositions = new List<ReplacementPosition>();
+            List<ReplacementPosition> secretPositions = null;
 
             // Read section.
             try
@@ -230,13 +232,14 @@ namespace GitHub.DistributedTask.Logging
                 // Get indexes and lengths of all substrings that will be replaced.
                 foreach (RegexSecret regexSecret in m_regexSecrets)
                 {
-                    secretPositions.AddRange(regexSecret.GetPositions(input));
+                    foreach (ReplacementPosition position in regexSecret.GetPositions(input))
+                    {
+                        (secretPositions ??= new List<ReplacementPosition>()).Add(position);
+                    }
                 }
 
-                foreach (ValueSecret valueSecret in m_valueSecrets)
-                {
-                    secretPositions.AddRange(valueSecret.GetPositions(input));
-                }
+                // Built lazily; concurrent readers may build it twice, which is harmless.
+                (m_index ??= new ValueSecretIndex(m_valueSecrets)).AddPositions(input, ref secretPositions);
             }
             finally
             {
@@ -247,7 +250,7 @@ namespace GitHub.DistributedTask.Logging
             }
 
             // Short-circuit if nothing to replace.
-            if (secretPositions.Count == 0)
+            if (secretPositions == null)
             {
                 return input;
             }
@@ -300,6 +303,7 @@ namespace GitHub.DistributedTask.Logging
         private readonly HashSet<RegexSecret> m_regexSecrets;
         private readonly HashSet<ValueEncoder> m_valueEncoders;
         private readonly HashSet<ValueSecret> m_valueSecrets;
+        private volatile ValueSecretIndex m_index;
         private ReaderWriterLockSlim m_lock = new ReaderWriterLockSlim(LockRecursionPolicy.NoRecursion);
     }
 }
