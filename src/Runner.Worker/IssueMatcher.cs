@@ -80,7 +80,7 @@ namespace GitHub.Runner.Worker
             if (_patterns.Length == 1)
             {
                 var pattern = _patterns[0];
-                var regexMatch = pattern.Regex.Match(line);
+                var regexMatch = pattern.Match(line);
 
                 if (regexMatch.Success)
                 {
@@ -102,7 +102,7 @@ namespace GitHub.Runner.Worker
                     {
                         var pattern = _patterns[i];
                         var isLast = i == _patterns.Length - 1;
-                        var regexMatch = pattern.Regex.Match(line);
+                        var regexMatch = pattern.Match(line);
 
                         // Matched
                         if (regexMatch.Success)
@@ -176,6 +176,7 @@ namespace GitHub.Runner.Worker
             FromPath = config.FromPath;
             Loop = config.Loop;
             Regex = new Regex(config.Pattern ?? string.Empty, IssuePatternConfig.RegexOptions, timeout);
+            _requiredLiteral = RequiredLiteral.Find(config.Pattern ?? string.Empty);
         }
 
         public int? File { get; }
@@ -195,6 +196,16 @@ namespace GitHub.Runner.Worker
         public bool Loop { get; }
 
         public Regex Regex { get; }
+
+        private readonly string _requiredLiteral;
+
+        // Skips the regex for lines which cannot match it.
+        public System.Text.RegularExpressions.Match Match(string line)
+        {
+            return _requiredLiteral == null || line.Contains(_requiredLiteral, StringComparison.Ordinal)
+                ? Regex.Match(line)
+                : System.Text.RegularExpressions.Match.Empty;
+        }
     }
 
     public sealed class IssueMatch
