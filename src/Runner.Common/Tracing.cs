@@ -47,13 +47,19 @@ namespace GitHub.Runner.Common
 
         public void Info(string format, params object[] args)
         {
-            Trace(TraceEventType.Information, StringUtil.Format(format, args));
+            if (ShouldTrace(TraceEventType.Information))
+            {
+                Trace(TraceEventType.Information, StringUtil.Format(format, args));
+            }
         }
 
         public void Info(object item)
         {
-            string json = JsonConvert.SerializeObject(item, Formatting.Indented);
-            Trace(TraceEventType.Information, json);
+            if (ShouldTrace(TraceEventType.Information))
+            {
+                string json = JsonConvert.SerializeObject(item, Formatting.Indented);
+                Trace(TraceEventType.Information, json);
+            }
         }
 
         public void Error(Exception exception)
@@ -76,7 +82,10 @@ namespace GitHub.Runner.Common
 
         public void Error(string format, params object[] args)
         {
-            Trace(TraceEventType.Error, StringUtil.Format(format, args));
+            if (ShouldTrace(TraceEventType.Error))
+            {
+                Trace(TraceEventType.Error, StringUtil.Format(format, args));
+            }
         }
 
         // Do not remove the non-format overload.
@@ -87,7 +96,10 @@ namespace GitHub.Runner.Common
 
         public void Warning(string format, params object[] args)
         {
-            Trace(TraceEventType.Warning, StringUtil.Format(format, args));
+            if (ShouldTrace(TraceEventType.Warning))
+            {
+                Trace(TraceEventType.Warning, StringUtil.Format(format, args));
+            }
         }
 
         // Do not remove the non-format overload.
@@ -98,13 +110,19 @@ namespace GitHub.Runner.Common
 
         public void Verbose(string format, params object[] args)
         {
-            Trace(TraceEventType.Verbose, StringUtil.Format(format, args));
+            if (ShouldTrace(TraceEventType.Verbose))
+            {
+                Trace(TraceEventType.Verbose, StringUtil.Format(format, args));
+            }
         }
 
         public void Verbose(object item)
         {
-            string json = JsonConvert.SerializeObject(item, Formatting.Indented);
-            Trace(TraceEventType.Verbose, json);
+            if (ShouldTrace(TraceEventType.Verbose))
+            {
+                string json = JsonConvert.SerializeObject(item, Formatting.Indented);
+                Trace(TraceEventType.Verbose, json);
+            }
         }
 
         public void Entering([CallerMemberName] string name = "")
@@ -123,9 +141,23 @@ namespace GitHub.Runner.Common
             GC.SuppressFinalize(this);
         }
 
+        private bool ShouldTrace(TraceEventType eventType)
+        {
+            // The default trace level is Info, so Verbose events are
+            // discarded by the switch. Check before formatting the message
+            // or masking secrets in it: QueueWebConsoleLine traces every
+            // log line at Verbose level, so this runs per output line.
+            return _traceSource.Switch.ShouldTrace(eventType);
+        }
+
         private void Trace(TraceEventType eventType, string message)
         {
             ArgUtil.NotNull(_traceSource, nameof(_traceSource));
+            if (!ShouldTrace(eventType))
+            {
+                return;
+            }
+
             _traceSource.TraceEvent(
                 eventType: eventType,
                 id: 0,
