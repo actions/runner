@@ -35,16 +35,18 @@ namespace GitHub.Runner.Sdk
 
         private class AsyncManualResetEvent
         {
-            private volatile TaskCompletionSource<bool> m_tcs = new();
+            // RunContinuationsAsynchronously: completing the task never runs
+            // the waiting continuation inline on the stream reader thread,
+            // so Set() does not need to offload completion to another task
+            // (and block waiting for it) on every output line.
+            private volatile TaskCompletionSource<bool> m_tcs =
+                new(TaskCreationOptions.RunContinuationsAsynchronously);
 
             public Task WaitAsync() { return m_tcs.Task; }
 
             public void Set()
             {
-                var tcs = m_tcs;
-                Task.Factory.StartNew(s => ((TaskCompletionSource<bool>)s).TrySetResult(true),
-                    tcs, CancellationToken.None, TaskCreationOptions.PreferFairness, TaskScheduler.Default);
-                tcs.Task.Wait();
+                m_tcs.TrySetResult(true);
             }
 
             public void Reset()
@@ -53,7 +55,9 @@ namespace GitHub.Runner.Sdk
                 {
                     var tcs = m_tcs;
                     if (!tcs.Task.IsCompleted ||
-                        Interlocked.CompareExchange(ref m_tcs, new TaskCompletionSource<bool>(), tcs) == tcs)
+                        Interlocked.CompareExchange(ref m_tcs,
+                            new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously),
+                            tcs) == tcs)
                         return;
                 }
             }
@@ -397,19 +401,19 @@ namespace GitHub.Runner.Sdk
 
         private void ProcessOutput()
         {
-            List<string> errorData = new();
-            List<string> outputData = new();
+            List<string> errorData = null;
+            List<string> outputData = null;
 
             string errorLine;
             while (_errorData.TryDequeue(out errorLine))
             {
-                errorData.Add(errorLine);
+                (errorData ??= new List<string>()).Add(errorLine);
             }
 
             string outputLine;
             while (_outputData.TryDequeue(out outputLine))
             {
-                outputData.Add(outputLine);
+                (outputData ??= new List<string>()).Add(outputLine);
             }
 
             _outputProcessEvent.Reset();
