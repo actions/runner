@@ -83,23 +83,24 @@ namespace GitHub.Runner.Common
                 NewBlock();
             }
 
-            string line = $"{DateTime.UtcNow.ToString("O")} {message}";
-            _pageWriter.WriteLine(line);
-            _resultsBlockWriter.WriteLine(line);
+            // Format the timestamp into a stack buffer and write the parts
+            // directly, instead of allocating the whole line string and then
+            // rescanning it for newlines and its UTF-8 byte count.
+            Span<char> timestamp = stackalloc char[33];
+            DateTime.UtcNow.TryFormat(timestamp, out int timestampLength, "O");
+            timestamp = timestamp.Slice(0, timestampLength);
 
-            _totalLines++;
-            if (line.IndexOf('\n') != -1)
-            {
-                foreach (char c in line)
-                {
-                    if (c == '\n')
-                    {
-                        _totalLines++;
-                    }
-                }
-            }
+            _pageWriter.Write(timestamp);
+            _pageWriter.Write(' ');
+            _pageWriter.WriteLine(message);
+            _resultsBlockWriter.Write(timestamp);
+            _resultsBlockWriter.Write(' ');
+            _resultsBlockWriter.WriteLine(message);
 
-            var bytes = System.Text.Encoding.UTF8.GetByteCount(line);
+            _totalLines += 1 + message.AsSpan().Count('\n');
+
+            var bytes = System.Text.Encoding.UTF8.GetByteCount(timestamp) + 1 +
+                        System.Text.Encoding.UTF8.GetByteCount(message);
             _byteCount += bytes;
             _blockByteCount += bytes;
             if (_byteCount >= PageSize)
